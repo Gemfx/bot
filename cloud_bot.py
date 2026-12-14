@@ -30,6 +30,13 @@ load_dotenv()
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
 ALLOWED_USERS = [x.strip() for x in os.getenv("ALLOWED_USERS", "").split(",") if x.strip()]
 
+TELEGRAM_OWNER_IDS = set(ALLOWED_USERS)
+if os.getenv("TELEGRAM_OWNER_ID", "").strip():
+    TELEGRAM_OWNER_IDS.add(os.getenv("TELEGRAM_OWNER_ID").strip())
+
+def is_telegram_owner(user_id) -> bool:
+    return bool(user_id is not None and TELEGRAM_OWNER_IDS and str(user_id) in TELEGRAM_OWNER_IDS)
+
 TELEGRAM_API_ID = int(os.getenv("TELEGRAM_API_ID", "1234567"))
 TELEGRAM_API_HASH = os.getenv("TELEGRAM_API_HASH", "f72565d820fde421d56172f2261dadd4")
 MINING_BOT_USERNAMES = [b.strip() for b in os.getenv("MINING_BOT_USERNAME", "@UltrawalletTrade_Bot,@ATF_AIRDROP_bot").split(",") if b.strip()]
