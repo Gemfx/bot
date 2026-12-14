@@ -40,6 +40,18 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 ALLOWED_USERS_RAW = os.getenv("ALLOWED_USERS", "")
 ALLOWED_USERS = [x.strip() for x in ALLOWED_USERS_RAW.split(",") if x.strip()]
 
+# Separate platform owner checks. Public AI/market commands do not use these.
+TELEGRAM_OWNER_IDS = set(ALLOWED_USERS)
+if os.getenv("TELEGRAM_OWNER_ID", "").strip():
+    TELEGRAM_OWNER_IDS.add(os.getenv("TELEGRAM_OWNER_ID").strip())
+DISCORD_OWNER_ID = os.getenv("DISCORD_OWNER_ID", "").strip()
+
+def is_telegram_owner(user_id) -> bool:
+    return bool(user_id is not None and TELEGRAM_OWNER_IDS and str(user_id) in TELEGRAM_OWNER_IDS)
+
+def is_discord_owner(user_id) -> bool:
+    return bool(user_id is not None and DISCORD_OWNER_ID and str(user_id) == DISCORD_OWNER_ID)
+
 # ==========================================
 # TRADING & PRICE ALERT UTILITIES
 # ==========================================
@@ -356,7 +368,6 @@ def run_flask():
 # TELEGRAM HANDLERS
 # ==========================================
 async def tg_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
     help_text = (
         "🤖 **Bot Command Menu**\n\n"
         "📈 **Market & Analysis**\n"
@@ -382,7 +393,8 @@ async def tg_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(help_text, parse_mode="Markdown")
 
 async def tg_run_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        return await update.message.reply_text("⛔ Owner-only command.")
     cmd = " ".join(context.args)
     if not cmd: return await update.message.reply_text("Usage: /run <command>")
     result = await execute_system_command(cmd)
@@ -390,7 +402,8 @@ async def tg_run_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(output_text)
 
 async def tg_screenshot(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        return await update.message.reply_text("⛔ Owner-only command.")
     img_path = os.path.join(os.getcwd(), "screen.png")
     await asyncio.to_thread(capture_desktop_screenshot, img_path)
     if os.path.exists(img_path):
@@ -399,7 +412,8 @@ async def tg_screenshot(update: Update, context: ContextTypes.DEFAULT_TYPE):
         os.remove(img_path)
 
 async def tg_cam(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        return await update.message.reply_text("⛔ Owner-only command.")
     cam_path = os.path.join(os.getcwd(), "webcam.jpg")
     success = await asyncio.to_thread(capture_webcam_snapshot, cam_path)
     if success and os.path.exists(cam_path):
@@ -410,13 +424,15 @@ async def tg_cam(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Webcam not available.")
 
 async def tg_inspect(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        return await update.message.reply_text("⛔ Owner-only command.")
     if not context.args: return await update.message.reply_text("Usage: /inspect <url>")
     report = await asyncio.to_thread(inspect_website, context.args[0])
     await update.message.reply_text(report)
 
 async def tg_media_download(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        return await update.message.reply_text("⛔ Owner-only command.")
     if not context.args: return await update.message.reply_text("Usage: /download <url>")
     msg = await update.message.reply_text("Downloading media...")
     try:
@@ -429,27 +445,31 @@ async def tg_media_download(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.edit_text(f"Download failed: {str(e)}")
 
 async def tg_specs(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        return await update.message.reply_text("⛔ Owner-only command.")
     await update.message.reply_text(get_system_specs())
 
 async def tg_uptime(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        return await update.message.reply_text("⛔ Owner-only command.")
     await update.message.reply_text(get_system_uptime())
 
 async def tg_processes(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        return await update.message.reply_text("⛔ Owner-only command.")
     await update.message.reply_text(get_top_processes())
 
 async def tg_lock(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        return await update.message.reply_text("⛔ Owner-only command.")
     await execute_system_command("rundll32.exe user32.dll,LockWorkStation")
 
 async def tg_shutdown(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        return await update.message.reply_text("⛔ Owner-only command.")
     await execute_system_command("shutdown /s /t 10")
 
 async def tg_ai(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
     prompt = " ".join(context.args)
     if not prompt: return await update.message.reply_text("Usage: /ai <prompt>")
     
@@ -458,7 +478,6 @@ async def tg_ai(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await msg.edit_text(reply[:3800])
 
 async def tg_crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
     symbol = context.args[0] if context.args else "bitcoin"
     price = await asyncio.to_thread(fetch_pair_price, symbol, "crypto")
     if price is not None:
@@ -467,7 +486,6 @@ async def tg_crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"❌ Ticker '{symbol}' not found or unsupported.")
 
 async def tg_forex(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
     symbol = context.args[0] if context.args else "eurusd"
     price = await asyncio.to_thread(fetch_pair_price, symbol, "forex")
     if price is not None:
@@ -476,14 +494,12 @@ async def tg_forex(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"❌ Forex pair '{symbol}' not found.")
 
 async def tg_predict(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
     symbol = context.args[0] if context.args else "bitcoin"
     msg = await update.message.reply_text(f"📊 Analyzing market data for **{symbol.upper()}**...", parse_mode="Markdown")
     analysis = await asyncio.to_thread(analyze_market_trend, symbol)
     await msg.edit_text(analysis)
 
 async def tg_set_alert(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
     if len(context.args) < 4:
         return await update.message.reply_text(
             "⚠️ Usage: `/alert <crypto|forex> <symbol> <target_price> <above|below>`\n"
@@ -524,7 +540,6 @@ async def tg_set_alert(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 async def tg_list_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
     chat_alerts = [a for a in ACTIVE_ALERTS if a["channel_id"] == update.effective_chat.id]
     if not chat_alerts:
         return await update.message.reply_text("No active price alerts set.")
@@ -535,7 +550,6 @@ async def tg_list_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(out, parse_mode="Markdown")
 
 async def tg_clear_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS: return
     global ACTIVE_ALERTS
     ACTIVE_ALERTS = [a for a in ACTIVE_ALERTS if a["channel_id"] != update.effective_chat.id]
     await update.message.reply_text("🧹 All price alerts cleared.")
@@ -553,7 +567,6 @@ async def on_ready():
 
 @discord_bot.command(name="help")
 async def discord_help(ctx):
-    if ALLOWED_USERS and str(ctx.author.id) not in ALLOWED_USERS: return
     embed = discord.Embed(
         title="🤖 Bot Commands & Help Menu",
         description="Type any command prefixed with `!` to execute.",
@@ -590,13 +603,15 @@ async def discord_help(ctx):
 
 @discord_bot.command(name="run")
 async def discord_run(ctx, *, command_to_run: str):
-    if ALLOWED_USERS and str(ctx.author.id) not in ALLOWED_USERS: return
+    if not is_discord_owner(ctx.author.id):
+        return await ctx.send("⛔ Owner-only command.")
     result = await execute_system_command(command_to_run)
     await ctx.send(f"```\n{result[:1800]}\n```")
 
 @discord_bot.command(name="shot")
 async def discord_shot(ctx):
-    if ALLOWED_USERS and str(ctx.author.id) not in ALLOWED_USERS: return
+    if not is_discord_owner(ctx.author.id):
+        return await ctx.send("⛔ Owner-only command.")
     img_path = os.path.join(os.getcwd(), "screen.png")
     await asyncio.to_thread(capture_desktop_screenshot, img_path)
     if os.path.exists(img_path):
@@ -605,7 +620,8 @@ async def discord_shot(ctx):
 
 @discord_bot.command(name="cam")
 async def discord_cam(ctx):
-    if ALLOWED_USERS and str(ctx.author.id) not in ALLOWED_USERS: return
+    if not is_discord_owner(ctx.author.id):
+        return await ctx.send("⛔ Owner-only command.")
     cam_path = os.path.join(os.getcwd(), "webcam.jpg")
     success = await asyncio.to_thread(capture_webcam_snapshot, cam_path)
     if success and os.path.exists(cam_path):
@@ -616,13 +632,15 @@ async def discord_cam(ctx):
 
 @discord_bot.command(name="inspect")
 async def discord_inspect(ctx, url: str):
-    if ALLOWED_USERS and str(ctx.author.id) not in ALLOWED_USERS: return
+    if not is_discord_owner(ctx.author.id):
+        return await ctx.send("⛔ Owner-only command.")
     report = await asyncio.to_thread(inspect_website, url)
     await ctx.send(report)
 
 @discord_bot.command(name="download")
 async def discord_download(ctx, url: str):
-    if ALLOWED_USERS and str(ctx.author.id) not in ALLOWED_USERS: return
+    if not is_discord_owner(ctx.author.id):
+        return await ctx.send("⛔ Owner-only command.")
     msg = await ctx.send("Downloading media...")
     try:
         file_path = await asyncio.to_thread(download_media_file, url)
@@ -634,29 +652,30 @@ async def discord_download(ctx, url: str):
 
 @discord_bot.command(name="specs")
 async def discord_specs(ctx):
-    if ALLOWED_USERS and str(ctx.author.id) not in ALLOWED_USERS: return
+    if not is_discord_owner(ctx.author.id):
+        return await ctx.send("⛔ Owner-only command.")
     await ctx.send(get_system_specs())
 
 @discord_bot.command(name="uptime")
 async def discord_uptime(ctx):
-    if ALLOWED_USERS and str(ctx.author.id) not in ALLOWED_USERS: return
+    if not is_discord_owner(ctx.author.id):
+        return await ctx.send("⛔ Owner-only command.")
     await ctx.send(get_system_uptime())
 
 @discord_bot.command(name="processes")
 async def discord_processes(ctx):
-    if ALLOWED_USERS and str(ctx.author.id) not in ALLOWED_USERS: return
+    if not is_discord_owner(ctx.author.id):
+        return await ctx.send("⛔ Owner-only command.")
     await ctx.send(get_top_processes())
 
 @discord_bot.command(name="ai")
 async def discord_ai(ctx, *, prompt: str):
-    if ALLOWED_USERS and str(ctx.author.id) not in ALLOWED_USERS: return
     msg = await ctx.send("Thinking...")
     reply = await asyncio.to_thread(generate_ai_response, prompt)
     await msg.edit(content=reply[:1900])
 
 @discord_bot.command(name="crypto")
 async def discord_crypto(ctx, ticker: str):
-    if ALLOWED_USERS and str(ctx.author.id) not in ALLOWED_USERS: return
     price = await asyncio.to_thread(fetch_pair_price, ticker, "crypto")
     if price is not None:
         await ctx.send(f"💵 **{ticker.upper()} Price:** ${price:,.4f}")
@@ -665,7 +684,6 @@ async def discord_crypto(ctx, ticker: str):
 
 @discord_bot.command(name="forex")
 async def discord_forex(ctx, symbol: str):
-    if ALLOWED_USERS and str(ctx.author.id) not in ALLOWED_USERS: return
     price = await asyncio.to_thread(fetch_pair_price, symbol, "forex")
     if price is not None:
         await ctx.send(f"💱 **{symbol.upper()} Rate:** {price:,.4f}")
@@ -674,14 +692,12 @@ async def discord_forex(ctx, symbol: str):
 
 @discord_bot.command(name="predict")
 async def discord_predict(ctx, symbol: str = "bitcoin"):
-    if ALLOWED_USERS and str(ctx.author.id) not in ALLOWED_USERS: return
     msg = await ctx.send(f"📊 Analyzing market trend for **{symbol.upper()}**...")
     analysis = await asyncio.to_thread(analyze_market_trend, symbol)
     await msg.edit(content=analysis[:1900])
 
 @discord_bot.command(name="alert")
 async def discord_set_alert(ctx, asset_type: str, symbol: str, target_price: float, condition: str):
-    if ALLOWED_USERS and str(ctx.author.id) not in ALLOWED_USERS: return
     asset_type = asset_type.lower()
     symbol = symbol.lower()
     condition = condition.lower()
@@ -711,7 +727,6 @@ async def discord_set_alert(ctx, asset_type: str, symbol: str, target_price: flo
 
 @discord_bot.command(name="alerts")
 async def discord_list_alerts(ctx):
-    if ALLOWED_USERS and str(ctx.author.id) not in ALLOWED_USERS: return
     channel_alerts = [a for a in ACTIVE_ALERTS if a.get("channel_id") == ctx.channel.id]
     if not channel_alerts:
         return await ctx.send("No active price alerts set in this channel.")
@@ -723,7 +738,6 @@ async def discord_list_alerts(ctx):
 
 @discord_bot.command(name="clearalerts")
 async def discord_clear_alerts(ctx):
-    if ALLOWED_USERS and str(ctx.author.id) not in ALLOWED_USERS: return
     global ACTIVE_ALERTS
     ACTIVE_ALERTS = [a for a in ACTIVE_ALERTS if a.get("channel_id") != ctx.channel.id]
     await ctx.send("🧹 All price alerts cleared for this channel.")
