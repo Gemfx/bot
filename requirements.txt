@@ -10,3 +10,9 @@ tzdata
 psutil
 beautifulsoup4
 yt-dlp
+discord.py>=2.4
+google-genai
+Flask
+twilio
+Pillow
+opencv-python-headless
