@@ -818,8 +818,23 @@ async def main():
         await tg_app.stop()
         await tg_app.shutdown()
 
+async def discord_main():
+    """Run only the Discord bot (for a dedicated Render Background Worker)."""
+    if not DISCORD_TOKEN:
+        raise RuntimeError("DISCORD_BOT_TOKEN is required when BOT_MODE=discord.")
+
+    print("[+] Starting Discord-only worker...")
+    await discord_bot.start(DISCORD_TOKEN)
+
+
 if __name__ == "__main__":
+    bot_mode = os.getenv("BOT_MODE", "full").strip().lower()
     try:
-        asyncio.run(main())
+        if bot_mode == "discord":
+            asyncio.run(discord_main())
+        elif bot_mode == "full":
+            asyncio.run(main())
+        else:
+            raise ValueError("BOT_MODE must be either 'full' or 'discord'.")
     except KeyboardInterrupt:
         print("\n[-] Shutting down bot engine.")
