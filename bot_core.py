@@ -442,7 +442,7 @@ async def tg_media_download(update: Update, context: ContextTypes.DEFAULT_TYPE):
         os.remove(file_path)
         await msg.delete()
     except Exception as e:
-        await msg.edit_text(f"Download failed: {str(e)}")
+        await msg.edit(content=f"Download failed: {str(e)}")
 
 async def tg_specs(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
