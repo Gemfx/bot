@@ -1,4 +1,4 @@
-name: Python syntax check
+name: Python checks
 
 on:
   pull_request:
@@ -7,7 +7,7 @@ on:
     branches: [security/owner-access-phase1]
 
 jobs:
-  compile:
+  compile-and-import:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -16,5 +16,11 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
       - name: Compile bot modules
         run: python -m py_compile bot_core.py cloud_bot.py local_agent.py
+      - name: Verify Discord worker imports
+        run: python -c "import bot_core; assert bot_core.discord_bot is not None; print('Discord worker imports successfully')"
