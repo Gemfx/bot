@@ -1,0 +1,20 @@
+name: Python syntax check
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [security/owner-access-phase1]
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile bot modules
+        run: python -m py_compile bot_core.py cloud_bot.py local_agent.py
