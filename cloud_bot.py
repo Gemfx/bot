@@ -319,7 +319,7 @@ async def auto_claimer_loop(telethon_client, account_label="Account-1"):
         await asyncio.sleep(DYNAMIC_CONFIG.get("polling_interval", 900))
 
 async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS:
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
         return ConversationHandler.END
 
     context.user_data["build_data"] = {}
@@ -455,8 +455,6 @@ async def build_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return ConversationHandler.END
 
 async def tg_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS:
-        return
     await update.message.reply_text(
         "🤖 **Cloud Bot & Interactive Web Studio**\n\n"
         "🛠 `/build` — Launch step-by-step Mini-App Builder\n"
@@ -467,8 +465,6 @@ async def tg_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 async def tg_crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS:
-        return
     symbol = context.args[0] if context.args else "bitcoin"
     price = fetch_pair_price(symbol, "crypto")
     if price:
