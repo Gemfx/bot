@@ -93,6 +93,7 @@ async def lifespan(app: FastAPI):
         )
 
         tg_app_global.add_handler(build_conv)
+        tg_app_global.add_handler(MessageHandler(filters.StatusUpdate.WEB_APP_DATA, handle_webapp_order))
         tg_app_global.add_handler(CommandHandler(["help", "HELP"], tg_help))
         tg_app_global.add_handler(CommandHandler(["crypto", "CRYPTO"], tg_crypto))
 
@@ -175,7 +176,94 @@ async def serve_generated_app(site_id: str):
 async def get_mining_status():
     return {"status": "online", "accounts": MINING_STATUS_STORE}
 
+
+def render_storefront(data: dict) -> str:
+    """Responsive storefront with a cart and Telegram order submission."""
+    from html import escape
+    import json
+
+    title_raw = str(data.get("title") or "My Store")
+    desc_raw = str(data.get("desc") or "Discover our collection.")
+    title = escape(title_raw)
+    desc = escape(desc_raw)
+    theme = data.get("theme", "emerald")
+    accent = "#" + {"emerald": "10b981", "blue": "0ea5e9", "purple": "a855f7", "gold": "f59e0b"}.get(theme, "10b981")
+    products = []
+    for raw in str(data.get("items", "")).split(","):
+        raw = raw.strip()
+        if not raw:
+            continue
+        if "-" in raw:
+            name, price = [part.strip() for part in raw.split("-", 1)]
+        elif ":" in raw:
+            name, price = [part.strip() for part in raw.split(":", 1)]
+        else:
+            name, price = raw, "Contact for price"
+        products.append({"name": name, "price": price})
+    if not products:
+        products = [{"name": "Featured Product", "price": "Contact for price"}]
+    product_json = json.dumps(products, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    title_json = json.dumps(title_raw, ensure_ascii=False).replace("<", "\\u003c")
+    page = r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#171717"><title>%(title)s</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--accent:%(accent)s;--ink:#171717;--muted:#777;--paper:#f7f6f2;--line:#e9e7e1}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font-family:Arial,sans-serif}
+button{font:inherit;cursor:pointer}.announcement{background:#171717;color:white;text-align:center;padding:10px;font-size:11px;letter-spacing:1.5px;text-transform:uppercase}
+header{background:white;border-bottom:1px solid var(--line)}.nav{max-width:1160px;margin:auto;padding:22px 24px;display:flex;align-items:center;justify-content:space-between}
+.brand{font: bold 26px Georgia,serif}.navlinks{display:flex;gap:25px;font-size:12px;text-transform:uppercase;letter-spacing:1px;color:#555}
+.cart-button{border:1px solid #ddd;background:white;border-radius:30px;padding:10px 16px;font-size:12px;font-weight:bold}
+.hero{max-width:1160px;margin:auto;padding:70px 24px 60px;display:grid;grid-template-columns:1.1fr .9fr;align-items:center;gap:40px}
+.eyebrow{font-size:11px;letter-spacing:2px;text-transform:uppercase;color:var(--accent);font-weight:bold}
+h1{font:clamp(42px,6vw,76px)/1.02 Georgia,serif;letter-spacing:-2px;margin:16px 0}.hero p{max-width:480px;color:#666;line-height:1.8;font-size:15px}
+.hero-art{min-height:300px;border-radius:4px;background:radial-gradient(circle at 70% 30%,#fff,#e9e4d9 45%,#c9c1b2);display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
+.hero-art:before{content:"";position:absolute;border:1px solid #ffffff99;border-radius:50%;width:260px;height:260px}.hero-mark{font:34px Georgia,serif;letter-spacing:4px;color:#4a463e;z-index:1;text-align:center;padding:20px}
+.section{max-width:1160px;margin:auto;padding:20px 24px 75px}.section-head{margin-bottom:25px}.section h2{font:38px Georgia,serif;margin:0}.section-sub{color:var(--muted);font-size:13px;margin-top:8px}
+.products{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}.product{background:white;border:1px solid var(--line);padding:12px;transition:.2s}.product:hover{transform:translateY(-4px);box-shadow:0 15px 35px #0000000d}
+.product-art{height:210px;background:linear-gradient(145deg,#eeece6,#d9d4ca);display:flex;align-items:center;justify-content:center;color:#8a8378;font:italic 24px Georgia,serif}
+.product-info{padding:15px 4px 5px}.product-name{font:21px Georgia,serif;margin:0 0 12px}.product-bottom{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.price{font-size:13px;font-weight:bold}.add{border:0;background:var(--ink);color:white;padding:11px 14px;font-size:11px;text-transform:uppercase;letter-spacing:1px;font-weight:bold}.add:hover{background:var(--accent)}
+.footer{background:#171717;color:white;padding:35px 24px;text-align:center}.footer strong{font:25px Georgia,serif}.footer p{font-size:12px;color:#aaa;line-height:1.7}
+.overlay{display:none;position:fixed;inset:0;background:#0008;z-index:5}.overlay.open{display:block}.drawer{position:fixed;right:0;top:0;height:100%;width:min(440px,100%);background:white;z-index:6;padding:25px;transform:translateX(105%);transition:transform .25s;overflow:auto}.drawer.open{transform:translateX(0)}
+.drawer-head{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:18px}.drawer h3{font:28px Georgia,serif;margin:0}.close{border:0;background:none;font-size:25px}
+.cart-line{display:grid;grid-template-columns:1fr auto;gap:10px;padding:18px 0;border-bottom:1px solid var(--line)}.cart-line small{display:block;color:var(--muted);margin-top:5px}
+.qty{display:flex;align-items:center;gap:10px;margin-top:10px}.qty button{border:1px solid #ddd;background:white;width:27px;height:27px}
+.total{display:flex;justify-content:space-between;font-weight:bold;padding:20px 0}.checkout{width:100%;border:0;background:var(--accent);color:white;padding:15px;font-weight:bold;text-transform:uppercase;letter-spacing:1px}
+.empty{color:var(--muted);text-align:center;padding:45px 10px;font-size:14px}.checkout-note{color:#777;font-size:11px;line-height:1.6;margin-top:12px}
+@media(max-width:720px){.nav{padding:17px}.navlinks{display:none}.hero{grid-template-columns:1fr;padding:50px 20px 35px;gap:25px}.hero-art{min-height:190px}.section{padding:15px 20px 55px}.products{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.product-art{height:155px}.product-name{font-size:18px}.product-bottom{align-items:flex-start;flex-direction:column}.add{width:100%}.section h2{font-size:31px}}
+@media(max-width:390px){.products{grid-template-columns:1fr}.product-art{height:200px}}
+</style></head><body>
+<div class="announcement">A little something special, just for you</div>
+<header><nav class="nav"><div class="brand">%(title)s</div><div class="navlinks"><span>Home</span><span>Collection</span><span>About</span></div><button class="cart-button" onclick="openCart()">Bag <span id="cart-count">0</span></button></nav></header>
+<main><section class="hero"><div><div class="eyebrow">Welcome to our store</div><h1>Find your<br>next favourite.</h1><p>%(desc)s</p></div><div class="hero-art"><div class="hero-mark">%(title)s</div></div></section>
+<section class="section"><div class="section-head"><h2>Our Collection</h2><div class="section-sub">Thoughtfully selected. Made to be yours.</div></div><div class="products" id="products"></div></section></main>
+<footer class="footer"><strong>%(title)s</strong><p>%(desc)s<br>Thank you for shopping with us.</p></footer>
+<div class="overlay" id="overlay" onclick="closeCart()"></div><aside class="drawer" id="drawer"><div class="drawer-head"><h3>Your Bag</h3><button class="close" onclick="closeCart()">×</button></div><div id="cart-items"></div><div class="total"><span>Subtotal</span><span id="subtotal">—</span></div><button class="checkout" onclick="checkout()">Send order</button><p class="checkout-note">Your order request will be sent to the store owner through Telegram. Payment arrangements can be confirmed after the order is received.</p></aside>
+<script>
+const products = %(products)s;
+const storeTitle = %(title_json)s;
+const cart = [];
+function esc(v){return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function renderProducts(){document.getElementById('products').innerHTML=products.map((p,i)=>'<article class="product"><div class="product-art">✦</div><div class="product-info"><h3 class="product-name">'+esc(p.name)+'</h3><div class="product-bottom"><span class="price">'+esc(p.price)+'</span><button class="add" onclick="addToCart('+i+')">Add to bag</button></div></div></article>').join('');}
+function addToCart(i){const x=cart.find(v=>v.index===i);if(x)x.qty++;else cart.push({index:i,qty:1});renderCart();openCart();}
+function changeQty(i,d){const x=cart.find(v=>v.index===i);if(!x)return;x.qty+=d;if(x.qty<1)cart.splice(cart.indexOf(x),1);renderCart();}
+function renderCart(){document.getElementById('cart-count').textContent=cart.reduce((n,x)=>n+x.qty,0);const area=document.getElementById('cart-items');if(!cart.length){area.innerHTML='<div class="empty">Your bag is waiting for something lovely.</div>';document.getElementById('subtotal').textContent='—';return;}area.innerHTML=cart.map(x=>'<div class="cart-line"><div><strong>'+esc(products[x.index].name)+'</strong><small>'+esc(products[x.index].price)+'</small><div class="qty"><button onclick="changeQty('+x.index+',-1)">−</button><span>'+x.qty+'</span><button onclick="changeQty('+x.index+',1)">+</button></div></div><strong>'+x.qty+' ×</strong></div>').join('');document.getElementById('subtotal').textContent='Calculated at confirmation';}
+function openCart(){document.getElementById('drawer').classList.add('open');document.getElementById('overlay').classList.add('open');}
+function closeCart(){document.getElementById('drawer').classList.remove('open');document.getElementById('overlay').classList.remove('open');}
+function checkout(){if(!cart.length){alert('Your bag is empty. Add a product first.');return;}const order={type:'store_order',store:storeTitle,items:cart.map(x=>({name:products[x.index].name,price:products[x.index].price,quantity:x.qty})),created_at:new Date().toISOString()};const tg=window.Telegram&&window.Telegram.WebApp;if(tg&&tg.initData){tg.sendData(JSON.stringify(order));}else{const summary=storeTitle+' order\n'+order.items.map(x=>x.quantity+' x '+x.name+' - '+x.price).join('\n');if(navigator.clipboard){navigator.clipboard.writeText(summary).then(()=>alert('Order summary copied. Open this store in Telegram to submit it.'),()=>alert(summary));}else alert(summary+'\n\nOpen this store in Telegram to submit it.');}}
+renderProducts();renderCart();const tg=window.Telegram&&window.Telegram.WebApp;if(tg){tg.ready();tg.expand();}
+</script></body></html>"""
+    return page % {
+        "title": title, "desc": desc, "accent": accent,
+        "products": product_json, "title_json": title_json,
+    }
+
+
+
 def render_interactive_webapp(data: dict) -> str:
+    if data.get("type", "store") == "store":
+        return render_storefront(data)
     app_type = data.get("type", "store")
     title = data.get("title", "My Mini-App")
     desc = data.get("desc", "Welcome to our Telegram Mini-App")
@@ -358,6 +446,44 @@ async def auto_claimer_loop(telethon_client, account_label="Account-1"):
                 print(f"[-] [{account_label}] Error checking {bot_username}: {e}")
 
         await asyncio.sleep(DYNAMIC_CONFIG.get("polling_interval", 900))
+
+
+async def handle_webapp_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Forward Mini-App order requests to the configured bot owner."""
+    message = update.effective_message
+    if not message or not message.web_app_data:
+        return
+    import json
+    try:
+        order = json.loads(message.web_app_data.data)
+        if order.get("type") != "store_order" or not isinstance(order.get("items"), list):
+            raise ValueError("Invalid order payload")
+        lines = [
+            "🛍️ New store order request",
+            f"Store: {str(order.get('store', 'Store'))[:100]}",
+            f"Customer Telegram ID: {update.effective_user.id if update.effective_user else 'Unknown'}",
+            "",
+        ]
+        for item in order["items"][:50]:
+            name = str(item.get("name", "Item"))[:100]
+            price = str(item.get("price", "Price not listed"))[:50]
+            quantity = max(1, min(int(item.get("quantity", 1)), 99))
+            lines.append(f"• {quantity} × {name} — {price}")
+        sent = False
+        for owner_id in TELEGRAM_OWNER_IDS:
+            try:
+                await context.bot.send_message(chat_id=int(owner_id), text="\n".join(lines))
+                sent = True
+            except Exception as exc:
+                print(f"[!] Could not forward Mini-App order to owner {owner_id}: {exc}")
+        if sent:
+            await message.reply_text("✅ Your order request has been sent to the store. The owner will follow up with you.")
+        else:
+            await message.reply_text("We couldn't deliver your order request right now. Please try again later.")
+    except Exception as exc:
+        print(f"[!] Invalid Mini-App order: {exc}")
+        await message.reply_text("Sorry, we couldn't process that order. Please try again.")
+
 
 async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
