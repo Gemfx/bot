@@ -625,13 +625,7 @@ async def handle_webapp_order(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 
 def load_saved_projects() -> list:
-    try:
-        with open(PROJECTS_INDEX_PATH, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, list):
-            return data
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        pass
+    # Supabase is authoritative when configured; local JSON is only a cache/fallback.
     if supabase_storage_configured():
         try:
             data = download_projects_index()
@@ -641,12 +635,17 @@ def load_saved_projects() -> list:
             os.replace(temp_path, PROJECTS_INDEX_PATH)
             return data
         except requests.RequestException as exc:
-            # A missing first-time index is normal; other failures are logged.
+            # A missing index is normal on the first build; use local cache if present.
             if getattr(exc.response, "status_code", None) != 404:
                 print(f"[!] Could not load project index from Supabase: {exc}")
         except Exception as exc:
             print(f"[!] Could not load project index from Supabase: {exc}")
-    return []
+    try:
+        with open(PROJECTS_INDEX_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return []
 
 
 def save_saved_projects(projects: list) -> None:
@@ -656,7 +655,6 @@ def save_saved_projects(projects: list) -> None:
     os.replace(temp_path, PROJECTS_INDEX_PATH)
     if supabase_storage_configured():
         upload_projects_index(projects)
-
 
 async def tg_myapps(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id if update.effective_user else None
