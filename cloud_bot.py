@@ -63,10 +63,11 @@ def supabase_storage_request(method: str, object_path: str, **kwargs):
         raise RuntimeError("Supabase Storage is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.")
     safe_path = "/".join(requests.utils.quote(part, safe="") for part in object_path.strip("/").split("/"))
     url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_BUCKET}/{safe_path}"
-    headers = {
-        "apikey": SUPABASE_SERVICE_ROLE_KEY,
-        "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
-    }
+    headers = {"apikey": SUPABASE_SERVICE_ROLE_KEY}
+    # New Supabase secret keys (sb_secret_...) are API keys, not JWTs.
+    # Legacy service_role JWTs are also accepted as Bearer tokens.
+    if not SUPABASE_SERVICE_ROLE_KEY.startswith("sb_secret_"):
+        headers["Authorization"] = f"Bearer {SUPABASE_SERVICE_ROLE_KEY}"
     headers.update(kwargs.pop("headers", {}))
     response = requests.request(method, url, headers=headers, timeout=30, **kwargs)
     response.raise_for_status()
@@ -672,7 +673,7 @@ async def tg_myapps(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not site_id:
             continue
         try:
-            ensure_site_file_available(site_id)
+            await asyncio.to_thread(ensure_site_file_available, site_id)
         except Exception as exc:
             print(f"[!] Could not restore saved Mini-App {site_id}: {exc}")
             continue
