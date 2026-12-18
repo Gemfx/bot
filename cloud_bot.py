@@ -206,9 +206,9 @@ def render_storefront(data: dict) -> str:
     title_json = json.dumps(title_raw, ensure_ascii=False).replace("<", "\\u003c")
     page = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#171717"><title>%(title)s</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
+<meta name="theme-color" content="#171717"><title>__STORE_TITLE__</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-:root{--accent:%(accent)s;--ink:#171717;--muted:#777;--paper:#f7f6f2;--line:#e9e7e1}
+:root{--accent:__STORE_ACCENT__;--ink:#171717;--muted:#777;--paper:#f7f6f2;--line:#e9e7e1}
 *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font-family:Arial,sans-serif}
 button{font:inherit;cursor:pointer}.announcement{background:#171717;color:white;text-align:center;padding:10px;font-size:11px;letter-spacing:1.5px;text-transform:uppercase}
 header{background:white;border-bottom:1px solid var(--line)}.nav{max-width:1160px;margin:auto;padding:22px 24px;display:flex;align-items:center;justify-content:space-between}
@@ -235,14 +235,14 @@ h1{font:clamp(42px,6vw,76px)/1.02 Georgia,serif;letter-spacing:-2px;margin:16px 
 @media(max-width:390px){.products{grid-template-columns:1fr}.product-art{height:200px}}
 </style></head><body>
 <div class="announcement">A little something special, just for you</div>
-<header><nav class="nav"><div class="brand">%(title)s</div><div class="navlinks"><span>Home</span><span>Collection</span><span>About</span></div><button class="cart-button" onclick="openCart()">Bag <span id="cart-count">0</span></button></nav></header>
-<main><section class="hero"><div><div class="eyebrow">Welcome to our store</div><h1>Find your<br>next favourite.</h1><p>%(desc)s</p></div><div class="hero-art"><div class="hero-mark">%(title)s</div></div></section>
+<header><nav class="nav"><div class="brand">__STORE_TITLE__</div><div class="navlinks"><span>Home</span><span>Collection</span><span>About</span></div><button class="cart-button" onclick="openCart()">Bag <span id="cart-count">0</span></button></nav></header>
+<main><section class="hero"><div><div class="eyebrow">Welcome to our store</div><h1>Find your<br>next favourite.</h1><p>__STORE_DESC__</p></div><div class="hero-art"><div class="hero-mark">__STORE_TITLE__</div></div></section>
 <section class="section"><div class="section-head"><h2>Our Collection</h2><div class="section-sub">Thoughtfully selected. Made to be yours.</div></div><div class="products" id="products"></div></section></main>
-<footer class="footer"><strong>%(title)s</strong><p>%(desc)s<br>Thank you for shopping with us.</p></footer>
+<footer class="footer"><strong>__STORE_TITLE__</strong><p>__STORE_DESC__<br>Thank you for shopping with us.</p></footer>
 <div class="overlay" id="overlay" onclick="closeCart()"></div><aside class="drawer" id="drawer"><div class="drawer-head"><h3>Your Bag</h3><button class="close" onclick="closeCart()">×</button></div><div id="cart-items"></div><div class="total"><span>Subtotal</span><span id="subtotal">—</span></div><button class="checkout" onclick="checkout()">Send order</button><p class="checkout-note">Your order request will be sent to the store owner through Telegram. Payment arrangements can be confirmed after the order is received.</p></aside>
 <script>
-const products = %(products)s;
-const storeTitle = %(title_json)s;
+const products = __STORE_PRODUCTS__;
+const storeTitle = __STORE_TITLE_JSON__;
 const cart = [];
 function esc(v){return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function renderProducts(){document.getElementById('products').innerHTML=products.map((p,i)=>'<article class="product"><div class="product-art">✦</div><div class="product-info"><h3 class="product-name">'+esc(p.name)+'</h3><div class="product-bottom"><span class="price">'+esc(p.price)+'</span><button class="add" onclick="addToCart('+i+')">Add to bag</button></div></div></article>').join('');}
@@ -254,10 +254,11 @@ function closeCart(){document.getElementById('drawer').classList.remove('open');
 function checkout(){if(!cart.length){alert('Your bag is empty. Add a product first.');return;}const order={type:'store_order',store:storeTitle,items:cart.map(x=>({name:products[x.index].name,price:products[x.index].price,quantity:x.qty})),created_at:new Date().toISOString()};const tg=window.Telegram&&window.Telegram.WebApp;if(tg&&tg.initData){tg.sendData(JSON.stringify(order));}else{const summary=storeTitle+' order\n'+order.items.map(x=>x.quantity+' x '+x.name+' - '+x.price).join('\n');if(navigator.clipboard){navigator.clipboard.writeText(summary).then(()=>alert('Order summary copied. Open this store in Telegram to submit it.'),()=>alert(summary));}else alert(summary+'\n\nOpen this store in Telegram to submit it.');}}
 renderProducts();renderCart();const tg=window.Telegram&&window.Telegram.WebApp;if(tg){tg.ready();tg.expand();}
 </script></body></html>"""
-    return page % {
-        "title": title, "desc": desc, "accent": accent,
-        "products": product_json, "title_json": title_json,
-    }
+    return (page.replace("__STORE_TITLE__", title)
+                .replace("__STORE_DESC__", desc)
+                .replace("__STORE_ACCENT__", accent)
+                .replace("__STORE_PRODUCTS__", product_json)
+                .replace("__STORE_TITLE_JSON__", title_json))
 
 
 
