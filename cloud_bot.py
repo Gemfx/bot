@@ -48,6 +48,69 @@ MINING_STATUS_STORE = {}
 GENERATED_SITES_DIR = os.getenv("GENERATED_SITES_DIR", "generated_sites")
 os.makedirs(GENERATED_SITES_DIR, exist_ok=True)
 PROJECTS_INDEX_PATH = os.path.join(GENERATED_SITES_DIR, "projects.json")
+
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+SUPABASE_BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "generated-websites").strip()
+
+
+def supabase_storage_configured() -> bool:
+    return bool(SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY and SUPABASE_BUCKET)
+
+
+def supabase_storage_request(method: str, object_path: str, **kwargs):
+    if not supabase_storage_configured():
+        raise RuntimeError("Supabase Storage is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.")
+    safe_path = "/".join(requests.utils.quote(part, safe="") for part in object_path.strip("/").split("/"))
+    url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_BUCKET}/{safe_path}"
+    headers = {
+        "apikey": SUPABASE_SERVICE_ROLE_KEY,
+        "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+    }
+    headers.update(kwargs.pop("headers", {}))
+    response = requests.request(method, url, headers=headers, timeout=30, **kwargs)
+    response.raise_for_status()
+    return response
+
+
+def upload_site_to_supabase(site_id: str, html_code: str) -> None:
+    supabase_storage_request(
+        "POST", f"sites/{site_id}.html",
+        data=html_code.encode("utf-8"),
+        headers={"Content-Type": "text/html; charset=utf-8", "x-upsert": "true"},
+    )
+
+
+def download_site_from_supabase(site_id: str) -> str:
+    response = supabase_storage_request("GET", f"sites/{site_id}.html")
+    return response.text
+
+
+def ensure_site_file_available(site_id: str) -> str:
+    file_path = os.path.join(GENERATED_SITES_DIR, f"{site_id}.html")
+    if os.path.exists(file_path):
+        return file_path
+    html_code = download_site_from_supabase(site_id)
+    with open(file_path, "w", encoding="utf-8") as handle:
+        handle.write(html_code)
+    return file_path
+
+
+def upload_projects_index(projects: list) -> None:
+    payload = json.dumps(projects, ensure_ascii=False, indent=2).encode("utf-8")
+    supabase_storage_request(
+        "POST", "metadata/projects.json",
+        data=payload,
+        headers={"Content-Type": "application/json", "x-upsert": "true"},
+    )
+
+
+def download_projects_index() -> list:
+    response = supabase_storage_request("GET", "metadata/projects.json")
+    payload = response.json()
+    return payload if isinstance(payload, list) else []
+
+
 USER_WEB_PROJECTS = {}
 COINGECKO_COIN_CATALOGUE = []
 COINGECKO_CATALOGUE_FETCHED_AT = 0
@@ -176,7 +239,12 @@ async def serve_generated_app(site_id: str):
     file_path = os.path.join(GENERATED_SITES_DIR, f"{safe_id}.html")
     if os.path.exists(file_path):
         return FileResponse(file_path, media_type="text/html")
-    raise HTTPException(status_code=404, detail="Generated Web App not found or expired.")
+    try:
+        restored_path = await asyncio.to_thread(ensure_site_file_available, safe_id)
+        return FileResponse(restored_path, media_type="text/html")
+    except Exception as exc:
+        print(f"[!] Could not restore Mini-App {safe_id} from Supabase: {exc}")
+        raise HTTPException(status_code=404, detail="Generated Web App not found in local storage or Supabase.")
 
 @api_app.get("/api/mining-status")
 async def get_mining_status():
@@ -556,21 +624,37 @@ async def handle_webapp_order(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 
 def load_saved_projects() -> list:
-    import json
     try:
         with open(PROJECTS_INDEX_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return data if isinstance(data, list) else []
+        if isinstance(data, list):
+            return data
     except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return []
+        pass
+    if supabase_storage_configured():
+        try:
+            data = download_projects_index()
+            temp_path = PROJECTS_INDEX_PATH + ".tmp"
+            with open(temp_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(temp_path, PROJECTS_INDEX_PATH)
+            return data
+        except requests.RequestException as exc:
+            # A missing first-time index is normal; other failures are logged.
+            if getattr(exc.response, "status_code", None) != 404:
+                print(f"[!] Could not load project index from Supabase: {exc}")
+        except Exception as exc:
+            print(f"[!] Could not load project index from Supabase: {exc}")
+    return []
 
 
 def save_saved_projects(projects: list) -> None:
-    import json
     temp_path = PROJECTS_INDEX_PATH + ".tmp"
     with open(temp_path, "w", encoding="utf-8") as f:
         json.dump(projects, f, ensure_ascii=False, indent=2)
     os.replace(temp_path, PROJECTS_INDEX_PATH)
+    if supabase_storage_configured():
+        upload_projects_index(projects)
 
 
 async def tg_myapps(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -585,7 +669,12 @@ async def tg_myapps(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lines = ["📚 Your saved Mini-Apps", ""]
     for index, project in enumerate(projects[-30:], start=max(1, len(projects) - 29)):
         site_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(project.get("site_id", "")))
-        if not site_id or not os.path.exists(os.path.join(GENERATED_SITES_DIR, f"{site_id}.html")):
+        if not site_id:
+            continue
+        try:
+            ensure_site_file_available(site_id)
+        except Exception as exc:
+            print(f"[!] Could not restore saved Mini-App {site_id}: {exc}")
             continue
         title = str(project.get("title", "Untitled"))[:80]
         app_type = str(project.get("type", "app")).title()
@@ -911,6 +1000,9 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         with open(file_path, "w", encoding="utf-8") as f:
             f.write(html_code)
+
+        # Upload before announcing success so every newly generated site is backed up.
+        await asyncio.to_thread(upload_site_to_supabase, site_id, html_code)
 
         user_id = update.effective_user.id
         USER_WEB_PROJECTS.setdefault(user_id, []).append({"site_id": site_id, "title": build_data.get("title", "Untitled"), "type": build_data.get("type", "store")})
