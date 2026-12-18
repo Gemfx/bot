@@ -763,13 +763,16 @@ def crypto_coin_keyboard(context: ContextTypes.DEFAULT_TYPE):
 
 async def crypto_coin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    await query.answer()
     catalogue = context.user_data.get("coin_catalogue", [])
     if not catalogue:
-        await query.edit_message_text("Coin catalogue unavailable. Please restart /build.")
+        await query.answer("Coin catalogue unavailable. Restart /build.", show_alert=True)
         return ConversationHandler.END
     selected = context.user_data.setdefault("coin_selected", set())
     action = query.data
+    if action == "cc:done" and not selected:
+        await query.answer("Select at least one coin, or use Select All.", show_alert=True)
+        return STEP_ITEMS
+    await query.answer()
     if action.startswith("cc:t:"):
         index = int(action.rsplit(":", 1)[1])
         if 0 <= index < len(catalogue):
@@ -788,9 +791,6 @@ async def crypto_coin_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         max_page = max(0, (len(catalogue) - 1) // 12)
         context.user_data["coin_page"] = min(max_page, context.user_data.get("coin_page", 0) + 1)
     elif action == "cc:done":
-        if not selected:
-            await query.answer("Select at least one coin, or use Select All.", show_alert=True)
-            return STEP_ITEMS
         context.user_data["build_data"]["items"] = [catalogue[i] for i in sorted(selected)]
         await query.edit_message_text(f"✅ Selected {len(selected):,} supported crypto assets.")
         keyboard = [["🟢 Emerald Green", "🔵 Cyber Blue"], ["🟣 Neon Purple", "🟡 Gold Luxury"]]
