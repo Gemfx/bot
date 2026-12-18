@@ -856,7 +856,8 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not selected:
             await update.message.reply_text("Please select at least one suggestion or add your own before continuing.")
             return STEP_ITEMS
-        context.user_data["build_data"]["items"] = selected
+        # Keep the approved storefront's original comma-separated product format.
+        context.user_data["build_data"]["items"] = ", ".join(selected) if context.user_data.get("build_data", {}).get("type") == "store" else selected
         keyboard = [["🟢 Emerald Green", "🔵 Cyber Blue"], ["🟣 Neon Purple", "🟡 Gold Luxury"]]
         await update.message.reply_text(
             "🎨 **Step 5 of 5: Pick a Color Theme**\n\nChoose the accent style for your Mini-App:",
