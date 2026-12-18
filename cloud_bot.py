@@ -57,6 +57,8 @@ DYNAMIC_CONFIG = {
 
 telethon_client_one = None
 tg_app_global = None
+discord_bot_global = None
+discord_task = None
 
 TICKER_MAP = {
     "usdt": "tether", "btc": "bitcoin", "eth": "ethereum",
@@ -106,6 +108,26 @@ async def lifespan(app: FastAPI):
         await tg_app_global.bot.set_my_commands(tg_menu)
         await tg_app_global.updater.start_polling(drop_pending_updates=True)
 
+    # Optional Discord companion. It shares this service process; on Render Free,
+    # the web service may sleep, so Discord availability is not guaranteed.
+    global discord_bot_global, discord_task
+    discord_token = os.getenv("DISCORD_BOT_TOKEN", "").strip()
+    if discord_token:
+        import bot_core as bot_core_module
+
+        discord_bot_global = bot_core_module.discord_bot
+
+        # Cloud-hosted services have no access to the owner's local desktop.
+        # Remove commands that inspect/control the host machine.
+        for command_name in (
+            "run", "shot", "cam", "inspect", "download",
+            "specs", "uptime", "processes",
+        ):
+            discord_bot_global.remove_command(command_name)
+
+        discord_task = asyncio.create_task(discord_bot_global.start(discord_token))
+        print("[+] Discord companion startup requested.")
+
     session_one = os.getenv("SESSION_STRING_ONE", "").strip()
     if session_one:
         try:
@@ -117,6 +139,14 @@ async def lifespan(app: FastAPI):
 
     print("[+] Cloud Bot & Interactive Builder started.")
     yield
+
+    if discord_bot_global and not discord_bot_global.is_closed():
+        await discord_bot_global.close()
+    if discord_task:
+        try:
+            await discord_task
+        except Exception as e:
+            print(f"[!] Discord companion stopped: {e}")
 
     if tg_app_global:
         await tg_app_global.updater.stop()
