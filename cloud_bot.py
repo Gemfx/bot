@@ -132,8 +132,12 @@ async def lifespan(app: FastAPI):
     if session_one:
         try:
             telethon_client_one = TelegramClient(StringSession(session_one), TELEGRAM_API_ID, TELEGRAM_API_HASH)
-            await telethon_client_one.start()
-            asyncio.create_task(auto_claimer_loop(telethon_client_one, "Account-1"))
+            await telethon_client_one.connect()
+            if await telethon_client_one.is_user_authorized():
+                asyncio.create_task(auto_claimer_loop(telethon_client_one, "Account-1"))
+            else:
+                print("[!] Account-1 session is not authorized. Skipping auto-claimer; no interactive login will be attempted.")
+                await telethon_client_one.disconnect()
         except Exception as e:
             print(f"[!] Failed Account-1: {e}")
 
@@ -474,7 +478,7 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
             [InlineKeyboardButton("🚀 Open Live Mini-App", web_app={"url": live_url})],
             [InlineKeyboardButton("🌐 Open in External Browser", url=live_url)]
         ]
-        await status_msg.edit_text(
+        await update.message.reply_text(
             f"✅ **{build_data.get('title')} is Live!**\n\n"
             f"🔗 **URL:** `{live_url}`\n"
             f"Want to build another? Send `/build` anytime.",
@@ -482,7 +486,8 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
             parse_mode="Markdown"
         )
     except Exception as e:
-        await status_msg.edit_text(f"❌ Build failed: {e}")
+        print(f"[!] Mini-App build failed: {e}")
+        await update.message.reply_text(f"❌ Build failed: {e}")
 
     return ConversationHandler.END
 
