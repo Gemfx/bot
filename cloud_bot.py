@@ -627,26 +627,40 @@ async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     context.user_data["build_data"]["type"] = app_type
     title_labels = {"store": "Store Name", "crypto": "Vault / Crypto Platform Name", "booking": "Booking Business Name", "portfolio": "Portfolio / Brand Name"}
-    if app_type == "store":
-        await update.message.reply_text(
-            f"✏️ **Step 2 of 5: {title_labels[app_type]}**\n\nWhat name should appear on your Mini-App?\n_Example: `Gemi Wears Store`_",
-            reply_markup=ReplyKeyboardRemove(),
-            parse_mode="Markdown"
-        )
-    else:
-        title_options = {
-            "crypto": ["Alpha Vault", "Nova Staking Hub", "CoinSphere", "Digital Asset Hub"],
-            "booking": ["Luxe Appointment Studio", "QuickBook", "Prime Services", "EasyAppointments"],
-            "portfolio": ["Alex Johnson Portfolio", "Creative Studio", "My Professional Profile", "Personal Brand Hub"],
-        }
-        keyboard = [[name] for name in title_options[app_type]]
-        keyboard.append(["✍️ Enter my own name"])
-        await update.message.reply_text(
-            f"✏️ **Step 2 of 5: {title_labels[app_type]}**\n\nTap a name idea, or choose to enter your own:",
-            reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
-            parse_mode="Markdown"
-        )
+    title_options = {
+        "store": ["Gemi Wears Store", "Urban Threads", "The Style House", "My Online Store"],
+        "crypto": ["Alpha Vault", "Nova Staking Hub", "CoinSphere", "Digital Asset Hub"],
+        "booking": ["Luxe Appointment Studio", "QuickBook", "Prime Services", "EasyAppointments"],
+        "portfolio": ["Alex Johnson Portfolio", "Creative Studio", "My Professional Profile", "Personal Brand Hub"],
+    }
+    keyboard = [[name] for name in title_options[app_type]]
+    keyboard.append(["✍️ Enter my own name"])
+    await update.message.reply_text(
+        f"✏️ **Step 2 of 5: {title_labels[app_type]}**\n\nTap a name idea, or choose to enter your own:",
+        reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
+        parse_mode="Markdown"
+    )
     return STEP_TITLE
+
+DESC_OPTIONS = {
+    "store": ["Premium products made for everyday style.", "Discover quality products at great prices.", "Your destination for unique finds and essentials.", "A collection selected with care, made for you."],
+    "crypto": ["Explore digital assets and staking opportunities in one place.", "Discover and track a wide range of cryptocurrencies.", "Your hub for digital assets, portfolio insights, and crypto tools.", "Explore supported tokens and learn about staking opportunities."],
+    "booking": ["Book trusted services quickly and conveniently.", "Simple online booking for services that fit your schedule.", "Quality services, easy scheduling, and a smooth experience.", "Find a service, choose a time, and book with ease."],
+    "portfolio": ["Creative professional turning ideas into practical results.", "A showcase of my skills, projects, and professional journey.", "Building thoughtful solutions through creativity and technology.", "Explore my work, experience, and the value I bring."],
+}
+
+ITEM_OPTIONS = {
+    "store": ["T-Shirts", "Hoodies", "Sneakers", "Accessories", "Bags", "Jeans"],
+    "booking": ["Consultation", "Personal Appointment", "Premium Package", "Home Service", "Express Service", "Follow-up Session"],
+    "portfolio": ["Graphic Design", "Web Development", "Data Analytics", "Video Editing", "UI / UX Design", "Project Highlights"],
+}
+
+def item_selection_keyboard(context):
+    app_type = context.user_data.get("build_data", {}).get("type", "store")
+    options = context.user_data.get("item_option_values", ITEM_OPTIONS.get(app_type, []))
+    keyboard = [options[i:i + 2] for i in range(0, len(options), 2)]
+    keyboard.extend([["✍️ Add my own"], ["✅ Done selecting"]])
+    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=False)
 
 async def build_step_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chosen_title = update.message.text.strip()
@@ -655,22 +669,23 @@ async def build_step_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return STEP_TITLE
     context.user_data["build_data"]["title"] = chosen_title
     app_type = context.user_data["build_data"].get("type", "store")
-    prompts = {
-        "store": ("Describe your store in one short sentence:", "Quality streetwear for everyday confidence"),
-        "crypto": ("Describe your crypto vault, staking platform, or digital-asset service:", "Explore digital assets and staking opportunities in one place"),
-        "booking": ("Describe the service customers can book:", "Book trusted beauty and wellness services with ease"),
-        "portfolio": ("Introduce yourself, your brand, or the work you showcase:", "Creative professional turning ideas into practical results"),
-    }
-    question, example = prompts[app_type]
+    keyboard = [[option] for option in DESC_OPTIONS[app_type]]
+    keyboard.append(["✍️ Write my own description"])
     await update.message.reply_text(
-        "📝 **Step 3 of 5: Description / Tagline**\n\n"
-        f"{question}\n_Example: `{example}`_",
+        "📝 **Step 3 of 5: Description / Tagline**\n\nChoose a suggested description, or write your own:",
+        reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
         parse_mode="Markdown"
     )
     return STEP_DESC
 
 async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data["build_data"]["desc"] = update.message.text.strip()
+    chosen = update.message.text.strip()
+    if chosen == "✍️ Write my own description":
+        context.user_data["awaiting_custom_desc"] = True
+        await update.message.reply_text("Type your own description or tagline:", reply_markup=ReplyKeyboardRemove())
+        return STEP_DESC
+    context.user_data["build_data"]["desc"] = chosen
+    context.user_data["awaiting_custom_desc"] = False
     app_type = context.user_data["build_data"].get("type", "store")
 
     if app_type == "crypto":
@@ -684,31 +699,27 @@ async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data["coin_selected"] = set()
             context.user_data["coin_page"] = 0
             await update.message.reply_text(
-                f"🪙 **Step 4 of 5: Choose Crypto Assets**\n\n"
-                f"CoinGecko returned {len(catalogue):,} supported coins and tokens. "
-                "Select individual assets, or choose **Select All Supported Coins**. "
-                "Browse using the page buttons.",
+                f"🪙 **Step 4 of 5: Choose Crypto Assets**\n\nCoinGecko returned {len(catalogue):,} supported coins and tokens. Select individual assets, or choose **Select All Supported Coins**. Browse using the page buttons.",
                 reply_markup=crypto_coin_keyboard(context),
                 parse_mode="Markdown"
             )
             return STEP_ITEMS
-        step_label = "Assets / Staking Pools"
-        prompt_hint = "CoinGecko is unavailable right now. Type coin symbols separated by commas (for example: BTC, ETH, SOL)."
-    elif app_type == "store":
-        step_label = "Products"
-        prompt_hint = "List your products and prices separated by commas:\n_(Example: `Cargo Pants - $45, Graphic Tee - $25, Cap - $15`)_"
-    elif app_type == "booking":
-        step_label = "Bookable Services"
-        prompt_hint = "List services customers can book and their prices or durations, separated by commas:\n_(Example: `Haircut - $20, Beard Trim - $10, VIP Package - $40`)_"
-    else:
-        step_label = "Skills / Portfolio Highlights"
-        prompt_hint = "List skills, services, projects, or strengths to showcase, separated by commas:\n_(Example: `Graphic Design, Video Editing, Data Analytics`)_"
 
+    if app_type == "crypto":
+        step_label = "Assets / Staking Pools"
+        options = ["Bitcoin (BTC)", "Ethereum (ETH)", "Solana (SOL)", "BNB (BNB)", "XRP (XRP)", "Dogecoin (DOGE)"]
+    else:
+        step_label = {"store": "Products", "booking": "Bookable Services", "portfolio": "Skills / Portfolio Highlights"}[app_type]
+        options = ITEM_OPTIONS[app_type]
+    context.user_data["item_selected"] = []
+    context.user_data["item_option_values"] = options
     await update.message.reply_text(
-        f"📦 **Step 4 of 5: {step_label}**\n\n{prompt_hint}",
+        f"📦 **Step 4 of 5: {step_label}**\n\nTap as many suggestions as you want. Choose **Add my own** to type your own entries, or **Done selecting** to continue.",
+        reply_markup=item_selection_keyboard(context),
         parse_mode="Markdown"
     )
     return STEP_ITEMS
+
 
 def fetch_coingecko_coin_catalogue():
     global COINGECKO_COIN_CATALOGUE, COINGECKO_CATALOGUE_FETCHED_AT
@@ -808,14 +819,49 @@ async def crypto_coin_callback(update: Update, context: ContextTypes.DEFAULT_TYP
 
 
 async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data["build_data"]["items"] = update.message.text.strip()
-    keyboard = [["🟢 Emerald Green", "🔵 Cyber Blue"], ["🟣 Neon Purple", "🟡 Gold Luxury"]]
-    await update.message.reply_text(
-        "🎨 **Step 5 of 5: Pick a Color Theme**\n\nChoose the accent style for your Mini-App:",
-        reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
-        parse_mode="Markdown"
-    )
-    return STEP_THEME
+    chosen = update.message.text.strip()
+    if chosen == "✍️ Add my own":
+        context.user_data["awaiting_custom_item"] = True
+        await update.message.reply_text("Type your own item or entry. You can add more than one, separated by commas:", reply_markup=ReplyKeyboardRemove())
+        return STEP_ITEMS
+    if context.user_data.get("awaiting_custom_item"):
+        values = [value.strip() for value in chosen.split(",") if value.strip()]
+        context.user_data.setdefault("item_selected", []).extend(values)
+        context.user_data["awaiting_custom_item"] = False
+        await update.message.reply_text("Added your custom entries. Choose more suggestions or finish:", reply_markup=item_selection_keyboard(context))
+        return STEP_ITEMS
+    if chosen == "✅ Done selecting":
+        selected = context.user_data.get("item_selected", [])
+        if not selected:
+            await update.message.reply_text("Please select at least one suggestion or add your own before continuing.")
+            return STEP_ITEMS
+        context.user_data["build_data"]["items"] = selected
+        keyboard = [["🟢 Emerald Green", "🔵 Cyber Blue"], ["🟣 Neon Purple", "🟡 Gold Luxury"]]
+        await update.message.reply_text(
+            "🎨 **Step 5 of 5: Pick a Color Theme**\n\nChoose the accent style for your Mini-App:",
+            reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
+            parse_mode="Markdown"
+        )
+        return STEP_THEME
+    options = context.user_data.get("item_option_values", [])
+    if chosen in options:
+        selected = context.user_data.setdefault("item_selected", [])
+        if chosen in selected:
+            selected.remove(chosen)
+            status = "Removed"
+        else:
+            selected.append(chosen)
+            status = "Added"
+        await update.message.reply_text(
+            f"{status}: {chosen}\nSelected so far: " + (", ".join(selected) if selected else "None"),
+            reply_markup=item_selection_keyboard(context)
+        )
+        return STEP_ITEMS
+    values = [value.strip() for value in chosen.split(",") if value.strip()]
+    context.user_data.setdefault("item_selected", []).extend(values)
+    await update.message.reply_text("Added your entries. Choose more suggestions or finish:", reply_markup=item_selection_keyboard(context))
+    return STEP_ITEMS
+
 
 async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text.lower()
