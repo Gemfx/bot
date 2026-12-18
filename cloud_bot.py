@@ -3,6 +3,7 @@ import re
 import uuid
 import time
 import asyncio
+import json
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
@@ -14,6 +15,7 @@ from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
 from telegram import Update, BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.ext import (
     ApplicationBuilder,
+    CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
     MessageHandler,
@@ -47,6 +49,8 @@ GENERATED_SITES_DIR = os.getenv("GENERATED_SITES_DIR", "generated_sites")
 os.makedirs(GENERATED_SITES_DIR, exist_ok=True)
 PROJECTS_INDEX_PATH = os.path.join(GENERATED_SITES_DIR, "projects.json")
 USER_WEB_PROJECTS = {}
+COINGECKO_COIN_CATALOGUE = []
+COINGECKO_CATALOGUE_FETCHED_AT = 0
 
 STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME = range(5)
 
@@ -87,7 +91,7 @@ async def lifespan(app: FastAPI):
                 STEP_TYPE:  [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_type)],
                 STEP_TITLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_title)],
                 STEP_DESC:  [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_desc)],
-                STEP_ITEMS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
+                STEP_ITEMS: [CallbackQueryHandler(crypto_coin_callback, pattern=r"^cc:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
                 STEP_THEME: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_theme)],
             },
             fallbacks=[CommandHandler(["cancel", "CANCEL"], build_cancel)],
@@ -276,7 +280,8 @@ def render_interactive_webapp(data: dict) -> str:
     palette = THEME_PALETTES.get(theme_key, THEME_PALETTES["emerald"])
     c = palette["accent"]
     rgb = palette["hex"]
-    parsed_items = [x.strip() for x in raw_items.split(",") if x.strip()]
+    parsed_items = raw_items if isinstance(raw_items, list) else [x.strip() for x in raw_items.split(",") if x.strip()]
+    crypto_script = ""
     app_copy = {
         "crypto": {"eyebrow": "DIGITAL ASSET EXPERIENCE", "headline": "Explore your crypto vault.", "section": "Your Vault & Pools", "status": "VAULT ACTIVE"},
         "booking": {"eyebrow": "SIMPLE ONLINE SCHEDULING", "headline": "Make time for what matters.", "section": "Available Services", "status": "BOOKINGS OPEN"},
@@ -309,23 +314,78 @@ def render_interactive_webapp(data: dict) -> str:
 
     elif app_type == "crypto":
         if not parsed_items:
-            parsed_items = ["BTC", "ETH", "SOL"]
-        rows = []
+            parsed_items = [
+                {"id": "bitcoin", "name": "Bitcoin", "symbol": "BTC"},
+                {"id": "ethereum", "name": "Ethereum", "symbol": "ETH"},
+                {"id": "solana", "name": "Solana", "symbol": "SOL"},
+            ]
+        coin_records = []
         for coin in parsed_items:
-            sym = coin.upper()
-            rows.append(f"""
-            <div class="bg-gray-900 border border-{c}-500/30 rounded-xl p-3.5 flex justify-between items-center">
-                <div class="text-left">
-                    <div class="text-sm font-bold text-white">{sym} / USDT</div>
-                    <div class="text-[11px] text-gray-400">24h Staking Pool</div>
-                </div>
-                <div class="text-right">
-                    <div class="text-sm font-bold text-{c}-400">APR 18.5%</div>
-                    <button onclick="alert('Staked {sym}!')" class="mt-1 px-3 py-1 bg-{c}-500 text-gray-950 font-bold rounded text-[11px]">Stake</button>
-                </div>
-            </div>""")
-        body_section = f'<div class="space-y-2.5">{"".join(rows)}</div>'
-
+            if isinstance(coin, dict):
+                coin_records.append({
+                    "id": str(coin.get("id", "")),
+                    "name": str(coin.get("name", coin.get("symbol", "Unknown"))),
+                    "symbol": str(coin.get("symbol", "")).upper(),
+                })
+            else:
+                symbol = str(coin).strip()
+                coin_records.append({"id": symbol.lower(), "name": symbol.upper(), "symbol": symbol.upper()})
+        crypto_data = json.dumps(coin_records, ensure_ascii=False).replace("<", "\\u003c")
+        body_section = f"""
+        <div class="space-y-3">
+            <input id="coin-search" type="search" placeholder="Search supported coins..." class="w-full rounded-xl bg-gray-900 border border-{c}-500/30 px-4 py-3 text-sm text-white outline-none">
+            <div class="flex justify-between text-[11px] text-gray-400"><span id="coin-count"></span><span>CoinGecko catalogue</span></div>
+            <div id="crypto-list" class="space-y-2"></div>
+            <div class="flex items-center justify-between gap-3">
+                <button id="coin-prev" class="rounded-lg bg-gray-800 px-4 py-2 text-xs text-white">Previous</button>
+                <span id="coin-page" class="text-xs text-gray-400"></span>
+                <button id="coin-next" class="rounded-lg bg-gray-800 px-4 py-2 text-xs text-white">Next</button>
+            </div>
+        </div>"""
+        crypto_script = """
+        const allCoins = __COIN_DATA__;
+        const coinSearch = document.getElementById('coin-search');
+        const coinList = document.getElementById('crypto-list');
+        const pageSize = 25;
+        let page = 0;
+        let filtered = allCoins;
+        function renderCoins() {
+            const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+            page = Math.min(page, pages - 1);
+            coinList.innerHTML = '';
+            filtered.slice(page * pageSize, (page + 1) * pageSize).forEach(coin => {
+                const card = document.createElement('div');
+                card.className = 'bg-gray-900 border border-__ACCENT__-500/30 rounded-xl p-3.5 flex items-center justify-between gap-3';
+                const info = document.createElement('div');
+                info.className = 'min-w-0 text-left';
+                const name = document.createElement('div');
+                name.className = 'text-sm font-bold text-white truncate';
+                name.textContent = coin.name;
+                const symbol = document.createElement('div');
+                symbol.className = 'text-[11px] text-gray-400 uppercase';
+                symbol.textContent = coin.symbol + ' · ' + coin.id;
+                info.append(name, symbol);
+                const button = document.createElement('button');
+                button.className = 'shrink-0 rounded-lg bg-__ACCENT__-500 px-3 py-2 text-[11px] font-bold text-gray-950';
+                button.textContent = 'View asset';
+                button.onclick = () => alert(coin.name + ' (' + coin.symbol + ')');
+                card.append(info, button);
+                coinList.append(card);
+            });
+            document.getElementById('coin-count').textContent = filtered.length.toLocaleString() + ' supported assets';
+            document.getElementById('coin-page').textContent = 'Page ' + (page + 1) + ' of ' + pages;
+            document.getElementById('coin-prev').disabled = page === 0;
+            document.getElementById('coin-next').disabled = page >= pages - 1;
+        }
+        coinSearch.addEventListener('input', () => {
+            filtered = allCoins.filter(coin => (coin.name + ' ' + coin.symbol + ' ' + coin.id).toLowerCase().includes(coinSearch.value.toLowerCase()));
+            page = 0;
+            renderCoins();
+        });
+        document.getElementById('coin-prev').onclick = () => { page = Math.max(0, page - 1); renderCoins(); };
+        document.getElementById('coin-next').onclick = () => { page += 1; renderCoins(); };
+        renderCoins();
+        """.replace("__COIN_DATA__", crypto_data).replace("__ACCENT__", c)
     elif app_type == "booking":
         if not parsed_items:
             parsed_items = ["Standard Session - $30", "VIP Consultation - $80"]
@@ -390,6 +450,7 @@ def render_interactive_webapp(data: dict) -> str:
         const tg = window.Telegram?.WebApp;
         if (tg) {{ tg.ready(); tg.expand(); }}
         function orderItem(name, price) {{ alert("✅ Selected: " + name + " (" + price + ")"); }}
+        {crypto_script}
     </script>
 </body>
 </html>"""
@@ -565,19 +626,34 @@ async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
         app_type = "portfolio"
 
     context.user_data["build_data"]["type"] = app_type
-    title_examples = {"store": "Gemi Wears Store", "crypto": "Alpha Vault or Gemini Staking Hub", "booking": "Luxe Appointment Studio", "portfolio": "Alex Johnson Portfolio"}
     title_labels = {"store": "Store Name", "crypto": "Vault / Crypto Platform Name", "booking": "Booking Business Name", "portfolio": "Portfolio / Brand Name"}
-    await update.message.reply_text(
-        f"✏️ **Step 2 of 5: {title_labels[app_type]}**\n\n"
-        "What name should appear on your Mini-App?\n"
-        f"_Example: `{title_examples[app_type]}`_",
-        reply_markup=ReplyKeyboardRemove(),
-        parse_mode="Markdown"
-    )
+    if app_type == "store":
+        await update.message.reply_text(
+            f"✏️ **Step 2 of 5: {title_labels[app_type]}**\n\nWhat name should appear on your Mini-App?\n_Example: `Gemi Wears Store`_",
+            reply_markup=ReplyKeyboardRemove(),
+            parse_mode="Markdown"
+        )
+    else:
+        title_options = {
+            "crypto": ["Alpha Vault", "Nova Staking Hub", "CoinSphere", "Digital Asset Hub"],
+            "booking": ["Luxe Appointment Studio", "QuickBook", "Prime Services", "EasyAppointments"],
+            "portfolio": ["Alex Johnson Portfolio", "Creative Studio", "My Professional Profile", "Personal Brand Hub"],
+        }
+        keyboard = [[name] for name in title_options[app_type]]
+        keyboard.append(["✍️ Enter my own name"])
+        await update.message.reply_text(
+            f"✏️ **Step 2 of 5: {title_labels[app_type]}**\n\nTap a name idea, or choose to enter your own:",
+            reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
+            parse_mode="Markdown"
+        )
     return STEP_TITLE
 
 async def build_step_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data["build_data"]["title"] = update.message.text.strip()
+    chosen_title = update.message.text.strip()
+    if chosen_title == "✍️ Enter my own name":
+        await update.message.reply_text("Type the name you want displayed on your Mini-App:", reply_markup=ReplyKeyboardRemove())
+        return STEP_TITLE
+    context.user_data["build_data"]["title"] = chosen_title
     app_type = context.user_data["build_data"].get("type", "store")
     prompts = {
         "store": ("Describe your store in one short sentence:", "Quality streetwear for everyday confidence"),
@@ -597,12 +673,30 @@ async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["build_data"]["desc"] = update.message.text.strip()
     app_type = context.user_data["build_data"].get("type", "store")
 
-    if app_type == "store":
+    if app_type == "crypto":
+        try:
+            catalogue = await asyncio.to_thread(fetch_coingecko_coin_catalogue)
+        except Exception as exc:
+            print(f"[!] CoinGecko catalogue unavailable: {exc}")
+            catalogue = []
+        if catalogue:
+            context.user_data["coin_catalogue"] = catalogue
+            context.user_data["coin_selected"] = set()
+            context.user_data["coin_page"] = 0
+            await update.message.reply_text(
+                f"🪙 **Step 4 of 5: Choose Crypto Assets**\n\n"
+                f"CoinGecko returned {len(catalogue):,} supported coins and tokens. "
+                "Select individual assets, or choose **Select All Supported Coins**. "
+                "Browse using the page buttons.",
+                reply_markup=crypto_coin_keyboard(context),
+                parse_mode="Markdown"
+            )
+            return STEP_ITEMS
+        step_label = "Assets / Staking Pools"
+        prompt_hint = "CoinGecko is unavailable right now. Type coin symbols separated by commas (for example: BTC, ETH, SOL)."
+    elif app_type == "store":
         step_label = "Products"
         prompt_hint = "List your products and prices separated by commas:\n_(Example: `Cargo Pants - $45, Graphic Tee - $25, Cap - $15`)_"
-    elif app_type == "crypto":
-        step_label = "Assets / Staking Pools"
-        prompt_hint = "List the coins, tokens, or staking pools to feature, separated by commas:\n_(Example: `TON, BTC, ETH, USDT`)_"
     elif app_type == "booking":
         step_label = "Bookable Services"
         prompt_hint = "List services customers can book and their prices or durations, separated by commas:\n_(Example: `Haircut - $20, Beard Trim - $10, VIP Package - $40`)_"
@@ -616,15 +710,108 @@ async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
     return STEP_ITEMS
 
+def fetch_coingecko_coin_catalogue():
+    global COINGECKO_COIN_CATALOGUE, COINGECKO_CATALOGUE_FETCHED_AT
+    if COINGECKO_COIN_CATALOGUE and time.time() - COINGECKO_CATALOGUE_FETCHED_AT < 21600:
+        return COINGECKO_COIN_CATALOGUE
+    response = requests.get(
+        "https://api.coingecko.com/api/v3/coins/list",
+        params={"include_platform": "false"},
+        headers={"accept": "application/json"},
+        timeout=25,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    catalogue = [
+        {"id": str(item.get("id", "")), "name": str(item.get("name", "")), "symbol": str(item.get("symbol", "")).upper()}
+        for item in payload if item.get("id") and item.get("name") and item.get("symbol")
+    ]
+    catalogue.sort(key=lambda item: (item["name"].casefold(), item["symbol"], item["id"]))
+    COINGECKO_COIN_CATALOGUE = catalogue
+    COINGECKO_CATALOGUE_FETCHED_AT = time.time()
+    return catalogue
+
+
+def crypto_coin_keyboard(context: ContextTypes.DEFAULT_TYPE):
+    catalogue = context.user_data.get("coin_catalogue", [])
+    selected = context.user_data.get("coin_selected", set())
+    page = context.user_data.get("coin_page", 0)
+    page_size = 12
+    start = page * page_size
+    keyboard = []
+    for index in range(start, min(start + page_size, len(catalogue))):
+        coin = catalogue[index]
+        mark = "☑️" if index in selected else "▫️"
+        keyboard.append([InlineKeyboardButton(
+            f"{mark} {coin['name'][:22]} ({coin['symbol'][:8]})",
+            callback_data=f"cc:t:{index}"
+        )])
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("⬅️ Previous", callback_data="cc:p:prev"))
+    if start + page_size < len(catalogue):
+        nav.append(InlineKeyboardButton("Next ➡️", callback_data="cc:p:next"))
+    if nav:
+        keyboard.append(nav)
+    keyboard.append([InlineKeyboardButton("✅ Select All Supported Coins", callback_data="cc:all")])
+    keyboard.append([
+        InlineKeyboardButton("Clear", callback_data="cc:clear"),
+        InlineKeyboardButton(f"Done ({len(selected):,})", callback_data="cc:done")
+    ])
+    return InlineKeyboardMarkup(keyboard)
+
+
+async def crypto_coin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    catalogue = context.user_data.get("coin_catalogue", [])
+    if not catalogue:
+        await query.edit_message_text("Coin catalogue unavailable. Please restart /build.")
+        return ConversationHandler.END
+    selected = context.user_data.setdefault("coin_selected", set())
+    action = query.data
+    if action.startswith("cc:t:"):
+        index = int(action.rsplit(":", 1)[1])
+        if 0 <= index < len(catalogue):
+            if index in selected:
+                selected.remove(index)
+            else:
+                selected.add(index)
+    elif action == "cc:all":
+        selected.clear()
+        selected.update(range(len(catalogue)))
+    elif action == "cc:clear":
+        selected.clear()
+    elif action == "cc:p:prev":
+        context.user_data["coin_page"] = max(0, context.user_data.get("coin_page", 0) - 1)
+    elif action == "cc:p:next":
+        max_page = max(0, (len(catalogue) - 1) // 12)
+        context.user_data["coin_page"] = min(max_page, context.user_data.get("coin_page", 0) + 1)
+    elif action == "cc:done":
+        if not selected:
+            await query.answer("Select at least one coin, or use Select All.", show_alert=True)
+            return STEP_ITEMS
+        context.user_data["build_data"]["items"] = [catalogue[i] for i in sorted(selected)]
+        await query.edit_message_text(f"✅ Selected {len(selected):,} supported crypto assets.")
+        keyboard = [["🟢 Emerald Green", "🔵 Cyber Blue"], ["🟣 Neon Purple", "🟡 Gold Luxury"]]
+        await query.message.reply_text(
+            "🎨 **Step 5 of 5: Pick a Color Theme**\n\nChoose the accent style for your Mini-App:",
+            reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
+            parse_mode="Markdown"
+        )
+        context.user_data.pop("coin_catalogue", None)
+        context.user_data.pop("coin_selected", None)
+        context.user_data.pop("coin_page", None)
+        return STEP_THEME
+    await query.edit_message_reply_markup(reply_markup=crypto_coin_keyboard(context))
+    return STEP_ITEMS
+
+
 async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["build_data"]["items"] = update.message.text.strip()
-    keyboard = [
-        ["🟢 Emerald Green", "🔵 Cyber Blue"],
-        ["🟣 Neon Purple", "🟡 Gold Luxury"],
-    ]
+    keyboard = [["🟢 Emerald Green", "🔵 Cyber Blue"], ["🟣 Neon Purple", "🟡 Gold Luxury"]]
     await update.message.reply_text(
-        "🎨 **Step 5 of 5: Pick a Color Theme**\n\n"
-        "Choose the accent style for your Mini-App:",
+        "🎨 **Step 5 of 5: Pick a Color Theme**\n\nChoose the accent style for your Mini-App:",
         reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
         parse_mode="Markdown"
     )
