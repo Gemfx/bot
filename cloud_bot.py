@@ -43,8 +43,9 @@ MINING_BOT_USERNAMES = [b.strip() for b in os.getenv("MINING_BOT_USERNAME", "@Ul
 
 STATUS_COMMAND = "/claim"
 MINING_STATUS_STORE = {}
-GENERATED_SITES_DIR = "generated_sites"
+GENERATED_SITES_DIR = os.getenv("GENERATED_SITES_DIR", "generated_sites")
 os.makedirs(GENERATED_SITES_DIR, exist_ok=True)
+PROJECTS_INDEX_PATH = os.path.join(GENERATED_SITES_DIR, "projects.json")
 USER_WEB_PROJECTS = {}
 
 STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME = range(5)
@@ -96,6 +97,7 @@ async def lifespan(app: FastAPI):
         tg_app_global.add_handler(MessageHandler(filters.StatusUpdate.WEB_APP_DATA, handle_webapp_order))
         tg_app_global.add_handler(CommandHandler(["help", "HELP"], tg_help))
         tg_app_global.add_handler(CommandHandler(["crypto", "CRYPTO"], tg_crypto))
+        tg_app_global.add_handler(CommandHandler(["myapps", "MYAPPS"], tg_myapps))
 
         await tg_app_global.initialize()
         await tg_app_global.start()
@@ -275,6 +277,12 @@ def render_interactive_webapp(data: dict) -> str:
     c = palette["accent"]
     rgb = palette["hex"]
     parsed_items = [x.strip() for x in raw_items.split(",") if x.strip()]
+    app_copy = {
+        "crypto": {"eyebrow": "DIGITAL ASSET EXPERIENCE", "headline": "Explore your crypto vault.", "section": "Your Vault & Pools", "status": "VAULT ACTIVE"},
+        "booking": {"eyebrow": "SIMPLE ONLINE SCHEDULING", "headline": "Make time for what matters.", "section": "Available Services", "status": "BOOKINGS OPEN"},
+        "portfolio": {"eyebrow": "PERSONAL BRAND & WORK", "headline": "Ideas, work, and impact.", "section": "What I Offer", "status": "AVAILABLE"},
+    }
+    copy = app_copy.get(app_type, {"eyebrow": "WELCOME", "headline": title, "section": "Explore", "status": "LIVE"})
 
     if app_type == "store":
         cards = []
@@ -364,13 +372,13 @@ def render_interactive_webapp(data: dict) -> str:
 </head>
 <body class="bg-gray-950 text-{c}-400 min-h-screen font-sans p-4 flex flex-col items-center justify-between">
     <div class="max-w-md w-full space-y-4">
-        <div class="bg-gray-900 border border-{c}-500/30 rounded-2xl p-4 app-glow flex justify-between items-center text-left">
-            <div>
-                <h1 class="text-lg font-bold text-white tracking-tight">{title}</h1>
-                <p class="text-xs text-gray-400 mt-0.5">{desc}</p>
-            </div>
-            <span class="bg-{c}-500/10 border border-{c}-500/40 px-2.5 py-1 rounded-full text-[11px] text-{c}-400 font-bold">LIVE</span>
+        <div class="bg-gray-900 border border-{c}-500/30 rounded-2xl p-4 app-glow text-left">
+            <div class="text-[10px] uppercase tracking-[.22em] text-{c}-400 font-bold">{copy["eyebrow"]}</div>
+            <h1 class="text-2xl font-bold text-white tracking-tight mt-2">{copy["headline"]}</h1>
+            <p class="text-xs text-gray-400 mt-2">{desc}</p>
+            <span class="inline-block mt-4 bg-{c}-500/10 border border-{c}-500/40 px-2.5 py-1 rounded-full text-[10px] text-{c}-400 font-bold">{copy["status"]}</span>
         </div>
+        <h2 class="text-sm font-bold uppercase tracking-wider text-white pt-2">{copy["section"]}</h2>
         {body_section}
     </div>
     <div class="max-w-md w-full mt-6">
@@ -486,6 +494,47 @@ async def handle_webapp_order(update: Update, context: ContextTypes.DEFAULT_TYPE
         await message.reply_text("Sorry, we couldn't process that order. Please try again.")
 
 
+def load_saved_projects() -> list:
+    import json
+    try:
+        with open(PROJECTS_INDEX_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return []
+
+
+def save_saved_projects(projects: list) -> None:
+    import json
+    temp_path = PROJECTS_INDEX_PATH + ".tmp"
+    with open(temp_path, "w", encoding="utf-8") as f:
+        json.dump(projects, f, ensure_ascii=False, indent=2)
+    os.replace(temp_path, PROJECTS_INDEX_PATH)
+
+
+async def tg_myapps(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id if update.effective_user else None
+    if not is_telegram_owner(user_id):
+        return
+    projects = [p for p in load_saved_projects() if str(p.get("user_id")) == str(user_id)]
+    if not projects:
+        await update.message.reply_text("No saved Mini-Apps found yet. Use /build to create one.")
+        return
+    base_url = os.getenv("RENDER_EXTERNAL_URL", "https://your-app-name.onrender.com").rstrip("/")
+    lines = ["📚 Your saved Mini-Apps", ""]
+    for index, project in enumerate(projects[-30:], start=max(1, len(projects) - 29)):
+        site_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(project.get("site_id", "")))
+        if not site_id or not os.path.exists(os.path.join(GENERATED_SITES_DIR, f"{site_id}.html")):
+            continue
+        title = str(project.get("title", "Untitled"))[:80]
+        app_type = str(project.get("type", "app")).title()
+        lines.append(f"{index}. {title} ({app_type})\n{base_url}/apps/{site_id}")
+    if len(lines) == 2:
+        await update.message.reply_text("The project list was found, but its HTML files are missing from this server. Configure a Render persistent disk to keep projects across restarts and deployments.")
+        return
+    await update.message.reply_text("\n\n".join(lines))
+
+
 async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
         return ConversationHandler.END
@@ -516,10 +565,12 @@ async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
         app_type = "portfolio"
 
     context.user_data["build_data"]["type"] = app_type
+    title_examples = {"store": "Gemi Wears Store", "crypto": "Alpha Vault or Gemini Staking Hub", "booking": "Luxe Appointment Studio", "portfolio": "Alex Johnson Portfolio"}
+    title_labels = {"store": "Store Name", "crypto": "Vault / Crypto Platform Name", "booking": "Booking Business Name", "portfolio": "Portfolio / Brand Name"}
     await update.message.reply_text(
-        "✏️ **Step 2 of 5: App Name / Title**\n\n"
-        "What is the name of your brand or Mini-App?\n"
-        "_(Example: `Gemi Wears Store` or `Alpha Vault`)_",
+        f"✏️ **Step 2 of 5: {title_labels[app_type]}**\n\n"
+        "What name should appear on your Mini-App?\n"
+        f"_Example: `{title_examples[app_type]}`_",
         reply_markup=ReplyKeyboardRemove(),
         parse_mode="Markdown"
     )
@@ -527,10 +578,17 @@ async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def build_step_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["build_data"]["title"] = update.message.text.strip()
+    app_type = context.user_data["build_data"].get("type", "store")
+    prompts = {
+        "store": ("Describe your store in one short sentence:", "Quality streetwear for everyday confidence"),
+        "crypto": ("Describe your crypto vault, staking platform, or digital-asset service:", "Explore digital assets and staking opportunities in one place"),
+        "booking": ("Describe the service customers can book:", "Book trusted beauty and wellness services with ease"),
+        "portfolio": ("Introduce yourself, your brand, or the work you showcase:", "Creative professional turning ideas into practical results"),
+    }
+    question, example = prompts[app_type]
     await update.message.reply_text(
-        "📝 **Step 3 of 5: Short Description / Tagline**\n\n"
-        "Enter a short tagline that appears under your title:\n"
-        "_(Example: `Luxury streetwear delivered nationwide`)_",
+        "📝 **Step 3 of 5: Description / Tagline**\n\n"
+        f"{question}\n_Example: `{example}`_",
         parse_mode="Markdown"
     )
     return STEP_DESC
@@ -540,16 +598,20 @@ async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
     app_type = context.user_data["build_data"].get("type", "store")
 
     if app_type == "store":
-        prompt_hint = "List your products separated by commas:\n_(Example: `Cargo Pants - $45, Graphic Tee - $25, Cap - $15`)_"
+        step_label = "Products"
+        prompt_hint = "List your products and prices separated by commas:\n_(Example: `Cargo Pants - $45, Graphic Tee - $25, Cap - $15`)_"
     elif app_type == "crypto":
-        prompt_hint = "List the tokens/pools separated by commas:\n_(Example: `TON, BTC, ETH, USDT`)_"
+        step_label = "Assets / Staking Pools"
+        prompt_hint = "List the coins, tokens, or staking pools to feature, separated by commas:\n_(Example: `TON, BTC, ETH, USDT`)_"
     elif app_type == "booking":
-        prompt_hint = "List your services & prices separated by commas:\n_(Example: `Haircut - $20, Beard Trim - $10, VIP Package - $40`)_"
+        step_label = "Bookable Services"
+        prompt_hint = "List services customers can book and their prices or durations, separated by commas:\n_(Example: `Haircut - $20, Beard Trim - $10, VIP Package - $40`)_"
     else:
-        prompt_hint = "List 3 highlights or services separated by commas:\n_(Example: `Graphic Design, Video Editing, Data Analytics`)_"
+        step_label = "Skills / Portfolio Highlights"
+        prompt_hint = "List skills, services, projects, or strengths to showcase, separated by commas:\n_(Example: `Graphic Design, Video Editing, Data Analytics`)_"
 
     await update.message.reply_text(
-        f"📦 **Step 4 of 5: Content & Items**\n\n{prompt_hint}",
+        f"📦 **Step 4 of 5: {step_label}**\n\n{prompt_hint}",
         parse_mode="Markdown"
     )
     return STEP_ITEMS
@@ -596,7 +658,10 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f.write(html_code)
 
         user_id = update.effective_user.id
-        USER_WEB_PROJECTS[user_id] = {"site_id": site_id, "html": html_code}
+        USER_WEB_PROJECTS.setdefault(user_id, []).append({"site_id": site_id, "title": build_data.get("title", "Untitled"), "type": build_data.get("type", "store")})
+        projects = load_saved_projects()
+        projects.append({"site_id": site_id, "user_id": int(user_id), "title": str(build_data.get("title", "Untitled"))[:100], "type": str(build_data.get("type", "store"))[:30], "created_at": int(time.time())})
+        save_saved_projects(projects)
 
         base_url = os.getenv("RENDER_EXTERNAL_URL", "https://your-app-name.onrender.com").rstrip("/")
         live_url = f"{base_url}/apps/{site_id}"
@@ -627,6 +692,7 @@ async def tg_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "🤖 **Cloud Bot & Interactive Web Studio**\n\n"
         "🛠 `/build` — Launch step-by-step Mini-App Builder\n"
+        "📚 `/myapps` — View your saved Mini-Apps\n"
         "❌ `/cancel` — Cancel active builder wizard\n"
         "💵 `/crypto <ticker>` — Crypto Spot Price\n"
         "ℹ️ `/help` — Show commands",
