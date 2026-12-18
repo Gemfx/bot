@@ -765,6 +765,7 @@ def crypto_coin_keyboard(context: ContextTypes.DEFAULT_TYPE):
     if nav:
         keyboard.append(nav)
     keyboard.append([InlineKeyboardButton("✅ Select All Supported Coins", callback_data="cc:all")])
+    keyboard.append([InlineKeyboardButton("✍️ Add a custom asset", callback_data="cc:custom")])
     keyboard.append([
         InlineKeyboardButton("Clear", callback_data="cc:clear"),
         InlineKeyboardButton(f"Done ({len(selected):,})", callback_data="cc:done")
@@ -801,6 +802,10 @@ async def crypto_coin_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     elif action == "cc:p:next":
         max_page = max(0, (len(catalogue) - 1) // 12)
         context.user_data["coin_page"] = min(max_page, context.user_data.get("coin_page", 0) + 1)
+    elif action == "cc:custom":
+        context.user_data["awaiting_custom_coin"] = True
+        await query.message.reply_text("Type a coin or token name and symbol (for example: MyToken - MTK). You can add more than one, separated by commas.")
+        return STEP_ITEMS
     elif action == "cc:done":
         context.user_data["build_data"]["items"] = [catalogue[i] for i in sorted(selected)]
         await query.edit_message_text(f"✅ Selected {len(selected):,} supported crypto assets.")
@@ -820,6 +825,22 @@ async def crypto_coin_callback(update: Update, context: ContextTypes.DEFAULT_TYP
 
 async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chosen = update.message.text.strip()
+    if context.user_data.get("awaiting_custom_coin"):
+        additions = []
+        for value in [part.strip() for part in chosen.split(",") if part.strip()]:
+            if " - " in value:
+                name, symbol = [part.strip() for part in value.split(" - ", 1)]
+            else:
+                name, symbol = value, value.upper()
+            additions.append({"id": symbol.lower(), "name": name, "symbol": symbol.upper()})
+        context.user_data.setdefault("build_data", {}).setdefault("items", []).extend(additions)
+        context.user_data["awaiting_custom_coin"] = False
+        keyboard = [["🟢 Emerald Green", "🔵 Cyber Blue"], ["🟣 Neon Purple", "🟡 Gold Luxury"]]
+        await update.message.reply_text(
+            "✅ Custom assets added. Choose a colour theme to finish:",
+            reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True)
+        )
+        return STEP_THEME
     if chosen == "✍️ Add my own":
         context.user_data["awaiting_custom_item"] = True
         await update.message.reply_text("Type your own item or entry. You can add more than one, separated by commas:", reply_markup=ReplyKeyboardRemove())
