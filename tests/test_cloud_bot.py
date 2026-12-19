@@ -397,7 +397,7 @@ class WebsiteRequestEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('href="/apps/app_demo123/services">Services</a>', rendered)
         self.assertIn('href="/apps/app_demo123/about">About</a>', rendered)
         self.assertIn('href="/apps/app_demo123/contact">Contact</a>', rendered)
-        self.assertIn('body[data-current-page="services"] #offerings', rendered)
+        self.assertIn('body[data-current-page="services"] #home>.hero', rendered)
 
     async def test_multi_page_route_returns_requested_page(self):
         html = '<html><head><style></style></head><body><div class="navlinks"></div><main id="home"><section id="offerings">Services</section><section id="about">About</section></main><footer id="contact">Contact</footer></body></html>'
