@@ -1068,7 +1068,7 @@ async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with open(os.path.join(GENERATED_SITES_DIR, f'{site_id}.html'), 'w', encoding='utf-8') as handle: handle.write(html_code)
         project['title'] = str(data.get('title', 'Untitled'))[:100]; project['type'] = str(data.get('type', 'store'))[:30]
         project['build_data'] = data; project['updated_at'] = int(time.time())
-        save_saved_projects(load_saved_projects())
+        save_saved_projects(projects)
         live_url = os.getenv('RENDER_EXTERNAL_URL', 'https://your-app-name.onrender.com').rstrip('/') + f'/apps/{site_id}'
         await status.edit_text(f"Updated successfully! Your existing website link is unchanged:\n{live_url}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('Open updated Mini-App', web_app={'url': live_url})], [InlineKeyboardButton('Open in browser', url=live_url)]]))
     except Exception as exc:
