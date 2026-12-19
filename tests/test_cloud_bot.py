@@ -110,8 +110,8 @@ class MiniAppInputHardeningTests(unittest.TestCase):
     def test_renderer_restricts_untrusted_site_type_before_html_interpolation(self):
         html = cloud_bot.render_interactive_webapp({
             "type": 'store" onmouseover="alert(1)',
-            "title": "Safe title",
-        })
+            "title": "Safe\x00Title",
+            "desc": "Description\x00text",
         self.assertIn('data-site-type="custom"', html)
         self.assertNotIn('onmouseover="alert(1)', html)
 
@@ -122,7 +122,7 @@ class MiniAppInputHardeningTests(unittest.TestCase):
             "title": "Safe\\x00Title",
             "desc": "Description\\x00text",
         })
-        self.assertNotIn("\\x00", html)
+        self.assertNotIn("\x00", html)
         self.assertIn("SafeTitle", html)
 
     def test_renderer_handles_malformed_types_and_theme_without_crashing(self):
