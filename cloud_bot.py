@@ -75,14 +75,22 @@ def supabase_storage_request(method: str, object_path: str, **kwargs):
 
 
 def upload_site_to_supabase(site_id: str, html_code: str) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id):
+        raise ValueError("Invalid Mini-App site ID.")
     supabase_storage_request(
         "POST", f"sites/{site_id}.html",
         data=html_code.encode("utf-8"),
         headers={"Content-Type": "text/html; charset=utf-8", "x-upsert": "true"},
     )
+    # Confirm the object is readable before the builder reports success.
+    saved_html = download_site_from_supabase(site_id)
+    if saved_html != html_code:
+        raise RuntimeError(f"Supabase verification failed for Mini-App {site_id}.")
 
 
 def download_site_from_supabase(site_id: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id):
+        raise ValueError("Invalid Mini-App site ID.")
     response = supabase_storage_request("GET", f"sites/{site_id}.html")
     return response.text
 
@@ -104,12 +112,18 @@ def upload_projects_index(projects: list) -> None:
         data=payload,
         headers={"Content-Type": "application/json", "x-upsert": "true"},
     )
+    # Read-after-write verification prevents silently claiming a backup succeeded.
+    saved_projects = download_projects_index()
+    if saved_projects != projects:
+        raise RuntimeError("Supabase verification failed for the saved Mini-App index.")
 
 
 def download_projects_index() -> list:
     response = supabase_storage_request("GET", "metadata/projects.json")
     payload = response.json()
-    return payload if isinstance(payload, list) else []
+    if not isinstance(payload, list):
+        raise ValueError("The Supabase Mini-App index has an invalid format.")
+    return payload
 
 
 USER_WEB_PROJECTS = {}
@@ -172,6 +186,7 @@ async def lifespan(app: FastAPI):
 
         tg_menu = [
             BotCommand("build", "Interactive Mini-App Builder"),
+            BotCommand("myapps", "View your saved Mini-Apps"),
             BotCommand("cancel", "Cancel Current Build"),
             BotCommand("crypto", "Crypto Price Lookup"),
             BotCommand("help", "Show Commands"),
@@ -649,12 +664,13 @@ def load_saved_projects() -> list:
 
 
 def save_saved_projects(projects: list) -> None:
+    # Persist to Supabase first. Local disk is only a cache on Render.
+    if supabase_storage_configured():
+        upload_projects_index(projects)
     temp_path = PROJECTS_INDEX_PATH + ".tmp"
     with open(temp_path, "w", encoding="utf-8") as f:
         json.dump(projects, f, ensure_ascii=False, indent=2)
     os.replace(temp_path, PROJECTS_INDEX_PATH)
-    if supabase_storage_configured():
-        upload_projects_index(projects)
 
 async def tg_myapps(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id if update.effective_user else None
