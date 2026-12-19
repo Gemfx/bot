@@ -30,6 +30,24 @@ from telethon.sessions import StringSession
 
 load_dotenv()
 
+COMMAND_RATE_LIMITS = {}
+
+
+def allow_command_request(platform: str, user_id, command: str, limit: int = 5, window: int = 60) -> bool:
+    """Limit costly public commands per user and command, using a monotonic clock."""
+    if user_id is None:
+        return False
+    now = time.monotonic()
+    key = (platform, str(user_id), command)
+    recent = [stamp for stamp in COMMAND_RATE_LIMITS.get(key, []) if now - stamp < window]
+    if len(recent) >= limit:
+        COMMAND_RATE_LIMITS[key] = recent
+        return False
+    recent.append(now)
+    COMMAND_RATE_LIMITS[key] = recent
+    return True
+
+
 def resolve_telegram_bot_token(environ=None):
     """Read the canonical bot token name, retaining the legacy name for compatibility."""
     source = os.environ if environ is None else environ
@@ -1808,6 +1826,8 @@ async def tg_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 async def tg_crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not allow_command_request("telegram", update.effective_user.id if update.effective_user else None, "crypto"):
+        return await update.effective_message.reply_text("Please slow down and try again in a minute.")
     symbol = context.args[0] if context.args else "bitcoin"
     price = fetch_pair_price(symbol, "crypto")
     if price:
