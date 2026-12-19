@@ -1,4 +1,5 @@
 import os
+import html as html_lib
 import re
 import uuid
 import time
@@ -452,18 +453,18 @@ async def get_generated_site_html(site_id: str) -> str:
 
 
 @api_app.get("/apps/{site_id}", response_class=HTMLResponse)
-async def serve_generated_app(site_id: str, request: Request):
+async def serve_generated_app(site_id: str, request: Request = None):
     html_code = await get_generated_site_html(site_id)
-    canonical_url = str(request.url).split("?", 1)[0]
+    canonical_url = str(request.url).split("?", 1)[0] if request else ""
     return HTMLResponse(render_site_page(html_code, site_id, "home", canonical_url))
 
 
 @api_app.get("/apps/{site_id}/{page_slug}", response_class=HTMLResponse)
-async def serve_generated_app_page(site_id: str, page_slug: str, request: Request):
+async def serve_generated_app_page(site_id: str, page_slug: str, request: Request = None):
     if page_slug not in SITE_PAGE_SLUGS:
         raise HTTPException(status_code=404, detail="Website page not found.")
     html_code = await get_generated_site_html(site_id)
-    canonical_url = str(request.url).split("?", 1)[0]
+    canonical_url = str(request.url).split("?", 1)[0] if request else ""
     return HTMLResponse(render_site_page(html_code, site_id, page_slug, canonical_url))
 
 def get_active_edit_preview(token: str):
