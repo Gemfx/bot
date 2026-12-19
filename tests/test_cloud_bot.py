@@ -115,6 +115,13 @@ class MiniAppSafetyTests(unittest.TestCase):
         self.assertIn("siteNav.querySelectorAll('a')", html)
         self.assertIn(".nav.menu-open .navlinks", html)
 
+    def test_page_seo_includes_hero_image_in_social_sharing_metadata(self):
+        html = '<html><head><title>Demo</title><meta name="description" content="A demo site"></head><body><img class="hero-photo" src="https://cdn.example.com/hero.jpg" alt="Demo"></body></html>'
+        rendered = cloud_bot.render_site_page(html, "demo_123", "home", "https://example.com/apps/demo_123/home")
+        self.assertIn('property="og:image" content="https://cdn.example.com/hero.jpg"', rendered)
+        self.assertIn('name="twitter:card" content="summary_large_image"', rendered)
+        self.assertIn('name="twitter:image" content="https://cdn.example.com/hero.jpg"', rendered)
+
     def test_generated_site_has_skip_link_focus_styles_and_named_navigation(self):
         html = cloud_bot.render_interactive_webapp({"type": "agency", "title": "Demo Studio"})
         self.assertIn('class="skip-link" href="#home">Skip to main content</a>', html)
