@@ -106,6 +106,50 @@ class MiniAppSafetyTests(unittest.TestCase):
         self.assertIn("--accent:#10b981", html)
 
 
+class MiniAppInputHardeningTests(unittest.TestCase):
+    def test_renderer_restricts_untrusted_site_type_before_html_interpolation(self):
+        html = cloud_bot.render_interactive_webapp({
+            "type": 'store" onmouseover="alert(1)',
+            "title": "Safe title",
+        })
+        self.assertIn('data-site-type="custom"', html)
+        self.assertNotIn('onmouseover="alert(1)', html)
+
+    def test_renderer_handles_malformed_types_and_theme_without_crashing(self):
+        html = cloud_bot.render_interactive_webapp({
+            "type": ["not", "a", "type"],
+            "theme": ["not", "hashable"],
+            "items": {"unexpected": "object"},
+            "images": ["javascript:alert(1)", "https://user:pass@example.com/image.png"],
+        })
+        self.assertIn('data-site-type="custom"', html)
+        self.assertIn("--accent:#10b981", html)
+        self.assertNotIn("javascript:alert(1)", html)
+        self.assertNotIn("user:pass@example.com", html)
+
+    def test_renderer_limits_and_escapes_custom_listing_content(self):
+        html = cloud_bot.render_interactive_webapp({
+            "type": "store",
+            "items": [{"name": '<svg onload="alert(1)">', "price": "<b>free</b>"}],
+        })
+        self.assertIn('\\u003csvg', html)
+        self.assertNotIn('<svg onload="alert(1)">', html)
+
+    def test_atomic_site_writer_rejects_invalid_id_before_writing(self):
+        with patch.object(cloud_bot, "GENERATED_SITES_DIR", "/tmp/unused-miniapp-tests"):
+            with self.assertRaises(ValueError):
+                cloud_bot.write_site_file_atomic("../escape", "<html></html>")
+
+    def test_atomic_site_writer_replaces_file_and_leaves_no_temp_file(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder, patch.object(cloud_bot, "GENERATED_SITES_DIR", folder):
+            path = cloud_bot.write_site_file_atomic("app_atomic", "<html>new</html>")
+            with open(path, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), "<html>new</html>")
+            self.assertEqual(os.listdir(folder), ["app_atomic.html"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 
