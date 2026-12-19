@@ -40,8 +40,15 @@ if os.getenv("TELEGRAM_OWNER_ID", "").strip():
 def is_telegram_owner(user_id) -> bool:
     return bool(user_id is not None and TELEGRAM_OWNER_IDS and str(user_id) in TELEGRAM_OWNER_IDS)
 
-TELEGRAM_API_ID = int(os.getenv("TELEGRAM_API_ID", "1234567"))
-TELEGRAM_API_HASH = os.getenv("TELEGRAM_API_HASH", "f72565d820fde421d56172f2261dadd4")
+try:
+    TELEGRAM_API_ID = int(os.getenv("TELEGRAM_API_ID", "0").strip() or "0")
+except ValueError:
+    TELEGRAM_API_ID = 0
+TELEGRAM_API_HASH = os.getenv("TELEGRAM_API_HASH", "").strip()
+
+
+def telegram_session_credentials_configured() -> bool:
+    return TELEGRAM_API_ID > 0 and bool(TELEGRAM_API_HASH)
 MINING_BOT_USERNAMES = [b.strip() for b in os.getenv("MINING_BOT_USERNAME", "@UltrawalletTrade_Bot,@ATF_AIRDROP_bot").split(",") if b.strip()]
 
 STATUS_COMMAND = "/claim"
@@ -264,7 +271,9 @@ async def lifespan(app: FastAPI):
         print("[+] Discord companion startup requested.")
 
     session_one = os.getenv("SESSION_STRING_ONE", "").strip()
-    if session_one:
+    if session_one and not telegram_session_credentials_configured():
+        print("[!] SESSION_STRING_ONE is set but TELEGRAM_API_ID or TELEGRAM_API_HASH is missing/invalid. Skipping the auto-claimer.")
+    elif session_one:
         try:
             telethon_client_one = TelegramClient(StringSession(session_one), TELEGRAM_API_ID, TELEGRAM_API_HASH)
             await telethon_client_one.connect()
@@ -334,7 +343,8 @@ async def serve_edit_preview_content(token: str):
 
 @api_app.get("/api/mining-status")
 async def get_mining_status():
-    return {"status": "online", "accounts": MINING_STATUS_STORE}
+    # This endpoint is public; never expose private account names or bot replies.
+    return {"status": "online"}
 
 
 @api_app.post("/api/site-request")
