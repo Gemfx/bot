@@ -48,3 +48,103 @@ class MiniAppSafetyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class _FakeTelegramBot:
+    def __init__(self):
+        self.messages = []
+
+    async def send_message(self, **kwargs):
+        self.messages.append(kwargs)
+
+
+class _FakeTelegramApp:
+    def __init__(self):
+        self.bot = _FakeTelegramBot()
+
+
+def _request_from_ip(ip="203.0.113.10"):
+    from starlette.requests import Request
+
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/site-request",
+        "raw_path": b"/api/site-request",
+        "query_string": b"",
+        "headers": [],
+        "client": (ip, 12345),
+        "server": ("testserver", 80),
+    }
+    return Request(scope)
+
+
+class WebsiteRequestEndpointTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.old_owners = cloud_bot.TELEGRAM_OWNER_IDS
+        self.old_app = cloud_bot.tg_app_global
+        self.old_limits = cloud_bot.SITE_REQUEST_RATE_LIMIT
+        cloud_bot.TELEGRAM_OWNER_IDS = {"12345"}
+        cloud_bot.tg_app_global = _FakeTelegramApp()
+        cloud_bot.SITE_REQUEST_RATE_LIMIT = {}
+
+    def tearDown(self):
+        cloud_bot.TELEGRAM_OWNER_IDS = self.old_owners
+        cloud_bot.tg_app_global = self.old_app
+        cloud_bot.SITE_REQUEST_RATE_LIMIT = self.old_limits
+
+    async def test_external_request_is_forwarded_to_configured_owner(self):
+        result = await cloud_bot.submit_site_request(
+            {
+                "title": "Demo Store",
+                "type": "store_checkout",
+                "customer": {"name": "Ada", "contact": "ada@example.com"},
+                "items": [{"name": "T-shirt", "quantity": 2, "price": "₦5,000"}],
+            },
+            _request_from_ip(),
+        )
+        self.assertEqual(result, {"ok": True})
+        messages = cloud_bot.tg_app_global.bot.messages
+        self.assertEqual(len(messages), 1)
+        self.assertEqual(messages[0]["chat_id"], 12345)
+        self.assertIn("Demo Store", messages[0]["text"])
+        self.assertIn("2 × T-shirt", messages[0]["text"])
+
+    async def test_external_request_requires_customer_details_or_items(self):
+        with self.assertRaises(cloud_bot.HTTPException) as raised:
+            await cloud_bot.submit_site_request(
+                {"title": "Demo Store", "customer": {}, "items": []},
+                _request_from_ip(),
+            )
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertEqual(cloud_bot.tg_app_global.bot.messages, [])
+
+    async def test_external_request_is_rate_limited_after_five_requests(self):
+        payload = {"customer": {"name": "Customer"}}
+        for _ in range(5):
+            await cloud_bot.submit_site_request(payload, _request_from_ip())
+        with self.assertRaises(cloud_bot.HTTPException) as raised:
+            await cloud_bot.submit_site_request(payload, _request_from_ip())
+        self.assertEqual(raised.exception.status_code, 429)
+        self.assertEqual(len(cloud_bot.tg_app_global.bot.messages), 5)
+
+    async def test_external_request_returns_service_unavailable_without_delivery_setup(self):
+        cloud_bot.tg_app_global = None
+        with self.assertRaises(cloud_bot.HTTPException) as raised:
+            await cloud_bot.submit_site_request(
+                {"customer": {"name": "Customer"}},
+                _request_from_ip(),
+            )
+        self.assertEqual(raised.exception.status_code, 503)
+
+    async def test_expired_edit_preview_is_removed_and_rejected(self):
+        cloud_bot.EDIT_PREVIEW_DRAFTS["expired-test"] = {
+            "html": "<p>preview</p>",
+            "expires_at": 0,
+        }
+        with self.assertRaises(cloud_bot.HTTPException) as raised:
+            cloud_bot.get_active_edit_preview("expired-test")
+        self.assertEqual(raised.exception.status_code, 404)
+        self.assertNotIn("expired-test", cloud_bot.EDIT_PREVIEW_DRAFTS)
