@@ -301,14 +301,17 @@ class WebsiteRequestEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.old_owners = cloud_bot.TELEGRAM_OWNER_IDS
         self.old_app = cloud_bot.tg_app_global
         self.old_limits = cloud_bot.SITE_REQUEST_RATE_LIMIT
+        self.old_idempotency = cloud_bot.SITE_REQUEST_IDEMPOTENCY
         cloud_bot.TELEGRAM_OWNER_IDS = {"12345"}
         cloud_bot.tg_app_global = _FakeTelegramApp()
         cloud_bot.SITE_REQUEST_RATE_LIMIT = {}
+        cloud_bot.SITE_REQUEST_IDEMPOTENCY = {}
 
     def tearDown(self):
         cloud_bot.TELEGRAM_OWNER_IDS = self.old_owners
         cloud_bot.tg_app_global = self.old_app
         cloud_bot.SITE_REQUEST_RATE_LIMIT = self.old_limits
+        cloud_bot.SITE_REQUEST_IDEMPOTENCY = self.old_idempotency
 
     async def test_external_request_is_forwarded_to_configured_owner(self):
         result = await cloud_bot.submit_site_request(
@@ -326,6 +329,24 @@ class WebsiteRequestEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(messages[0]["chat_id"], 12345)
         self.assertIn("Demo Store", messages[0]["text"])
         self.assertIn("2 × T-shirt", messages[0]["text"])
+
+    async def test_idempotency_key_prevents_duplicate_owner_notifications(self):
+        request = _request_from_ip()
+        request.scope["headers"] = [(b"idempotency-key", b"request-reference-123456")]
+        payload = {"customer": {"name": "Ada", "contact": "ada@example.com"}}
+        first = await cloud_bot.submit_site_request(payload, request)
+        second = await cloud_bot.submit_site_request(payload, request)
+        self.assertEqual(first, {"ok": True})
+        self.assertEqual(second, {"ok": True, "duplicate": True})
+        self.assertEqual(len(cloud_bot.tg_app_global.bot.messages), 1)
+
+    async def test_idempotency_rejects_invalid_reference(self):
+        request = _request_from_ip()
+        request.scope["headers"] = [(b"idempotency-key", b"bad")]
+        with self.assertRaises(cloud_bot.HTTPException) as raised:
+            await cloud_bot.submit_site_request({"customer": {"name": "Ada"}}, request)
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertEqual(cloud_bot.tg_app_global.bot.messages, [])
 
     async def test_external_request_requires_customer_details_or_items(self):
         with self.assertRaises(cloud_bot.HTTPException) as raised:
