@@ -115,6 +115,19 @@ class MiniAppSafetyTests(unittest.TestCase):
         self.assertIn("siteNav.querySelectorAll('a')", html)
         self.assertIn(".nav.menu-open .navlinks", html)
 
+    def test_generated_site_sitemap_lists_all_public_pages(self):
+        sitemap = cloud_bot.build_site_sitemap("demo_123", "https://example.com/")
+        self.assertIn("<urlset", sitemap)
+        self.assertIn("https://example.com/apps/demo_123", sitemap)
+        for page in ("services", "about", "contact"):
+            self.assertIn(f"https://example.com/apps/demo_123/{page}", sitemap)
+
+    def test_generated_site_robots_file_points_to_its_sitemap(self):
+        robots = cloud_bot.build_site_robots("demo_123", "https://example.com/")
+        self.assertIn("User-agent: *", robots)
+        self.assertIn("Allow: /apps/demo_123", robots)
+        self.assertIn("Sitemap: https://example.com/apps/demo_123/sitemap.xml", robots)
+
     def test_page_seo_includes_hero_image_in_social_sharing_metadata(self):
         html = '<html><head><title>Demo</title><meta name="description" content="A demo site"></head><body><img class="hero-photo" src="https://cdn.example.com/hero.jpg" alt="Demo"></body></html>'
         rendered = cloud_bot.render_site_page(html, "demo_123", "home", "https://example.com/apps/demo_123/home")
