@@ -198,6 +198,8 @@ async def lifespan(app: FastAPI):
         tg_app_global.add_handler(CommandHandler(["crypto", "CRYPTO"], tg_crypto))
         tg_app_global.add_handler(CommandHandler(["myapps", "MYAPPS"], tg_myapps))
         tg_app_global.add_handler(CommandHandler(["edit", "EDIT"], tg_edit))
+        tg_app_global.add_handler(CallbackQueryHandler(tg_edit_callback, pattern=r"^edit(f)?:"))
+        tg_app_global.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, tg_edit_value))
 
         await tg_app_global.initialize()
         await tg_app_global.start()
@@ -815,6 +817,84 @@ def save_saved_projects(projects: list) -> None:
     with open(temp_path, "w", encoding="utf-8") as f:
         json.dump(projects, f, ensure_ascii=False, indent=2)
     os.replace(temp_path, PROJECTS_INDEX_PATH)
+
+async def tg_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    pending = context.user_data.get('pending_site_edit')
+    if not pending or not update.message:
+        return
+    user_id = update.effective_user.id if update.effective_user else None
+    if not is_telegram_owner(user_id):
+        context.user_data.pop('pending_site_edit', None); return
+    value = update.message.text.strip(); field = pending.get('field')
+    if field == 'title' and value and len(value) <= 100: pass
+    elif field == 'desc' and value and len(value) <= 500: pass
+    elif field == 'items':
+        items = [x.strip()[:180] for x in value.split(',') if x.strip()]
+        if not items or len(items) > 60:
+            await update.message.reply_text('Please provide between 1 and 60 listing names separated by commas.'); return
+    elif field == 'color' and re.fullmatch(r'#[0-9a-fA-F]{6}', value): pass
+    else:
+        await update.message.reply_text('That value is invalid or too long. Please try again.'); return
+    site_id = pending.get('site_id')
+    project = next((p for p in load_saved_projects() if str(p.get('user_id')) == str(user_id) and p.get('site_id') == site_id), None)
+    if not project:
+        context.user_data.pop('pending_site_edit', None); await update.message.reply_text('Saved Mini-App not found. Start again with /edit.'); return
+    data = project.get('build_data')
+    if not isinstance(data, dict):
+        data = {'type': project.get('type', 'store'), 'title': project.get('title', 'Untitled'), 'desc': 'A better experience starts here.', 'items': []}
+        try:
+            path = await asyncio.to_thread(ensure_site_file_available, site_id)
+            with open(path, 'r', encoding='utf-8') as handle: html_code = handle.read()
+            match = re.search(r'const APP = (\{.*?\});', html_code, re.S)
+            if match:
+                saved = json.loads(match.group(1)); data['items'] = saved.get('items', []); data['images'] = saved.get('images', [])
+        except Exception as exc: print(f'[!] Could not load edit data for {site_id}: {exc}')
+    if field == 'title': data['title'] = value
+    elif field == 'desc': data['desc'] = value
+    elif field == 'items': data['items'] = items
+    elif field == 'color': data['theme_hex'] = value; data['theme'] = 'custom'
+    status = await update.message.reply_text('Updating your saved Mini-App...')
+    try:
+        html_code = render_interactive_webapp(data)
+        await asyncio.to_thread(upload_site_to_supabase, site_id, html_code)
+        with open(os.path.join(GENERATED_SITES_DIR, f'{site_id}.html'), 'w', encoding='utf-8') as handle: handle.write(html_code)
+        project['title'] = str(data.get('title', 'Untitled'))[:100]; project['type'] = str(data.get('type', 'store'))[:30]; project['build_data'] = data; project['updated_at'] = int(time.time())
+        all_projects = load_saved_projects()
+        for i, item in enumerate(all_projects):
+            if item.get('site_id') == site_id and str(item.get('user_id')) == str(user_id): all_projects[i] = project; break
+        save_saved_projects(all_projects)
+        live_url = os.getenv('RENDER_EXTERNAL_URL', 'https://your-app-name.onrender.com').rstrip('/') + f'/apps/{site_id}'
+        await status.edit_text(f"{project['title']} updated successfully. Your website link is unchanged:\n{live_url}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('Open updated Mini-App', web_app={'url': live_url})], [InlineKeyboardButton('Open in browser', url=live_url)]]))
+        context.user_data.pop('pending_site_edit', None)
+    except Exception as exc:
+        print(f'[!] Mini-App update failed for {site_id}: {exc}')
+        await status.edit_text('Update failed. Your previous saved website has been kept. You can retry from /edit.')
+
+async def tg_edit_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user_id = query.from_user.id if query and query.from_user else None
+    if not is_telegram_owner(user_id):
+        await query.answer('Not authorized.', show_alert=True); return
+    await query.answer()
+    parts = query.data.split(':')
+    if len(parts) == 2 and parts[0] == 'edit':
+        site_id = parts[1]
+        project = next((p for p in load_saved_projects() if str(p.get('user_id')) == str(user_id) and p.get('site_id') == site_id), None)
+        if not project:
+            await query.edit_message_text('Saved Mini-App not found. Send /edit to refresh the list.'); return
+        context.user_data['pending_site_edit'] = {'site_id': site_id, 'title': project.get('title', 'Untitled')}
+        keyboard = [[InlineKeyboardButton('Website name', callback_data='editf:title'), InlineKeyboardButton('Description', callback_data='editf:desc')], [InlineKeyboardButton('Listings', callback_data='editf:items'), InlineKeyboardButton('Theme colour', callback_data='editf:color')]]
+        await query.edit_message_text(f"What would you like to update in {project.get('title', 'Untitled')}?", reply_markup=InlineKeyboardMarkup(keyboard)); return
+    if len(parts) == 2 and parts[0] == 'editf':
+        pending = context.user_data.get('pending_site_edit')
+        if not pending:
+            await query.edit_message_text('Please start again with /edit.'); return
+        field = parts[1]
+        if field not in ('title', 'desc', 'items', 'color'):
+            await query.edit_message_text('Invalid edit option.'); return
+        pending['field'] = field
+        prompts = {'title':'Send the new website name (max 100 characters).', 'desc':'Send the new description (max 500 characters).', 'items':'Send the complete listing names, separated by commas (1–60 items).', 'color':'Send a HEX colour, for example #16A34A.'}
+        await query.edit_message_text(prompts[field] + '\n\nSend /cancel to stop.')
 
 async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id if update.effective_user else None
