@@ -209,6 +209,45 @@ class WebsiteRequestEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.status_code, 404)
         self.assertNotIn("expired-test", cloud_bot.EDIT_PREVIEW_DRAFTS)
 
+    async def test_external_request_rejects_non_object_customer(self):
+        with self.assertRaises(cloud_bot.HTTPException) as raised:
+            await cloud_bot.submit_site_request({"customer": "not-an-object"}, _request_from_ip())
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertEqual(cloud_bot.tg_app_global.bot.messages, [])
+
+    async def test_external_request_rejects_invalid_item_quantity(self):
+        with self.assertRaises(cloud_bot.HTTPException) as raised:
+            await cloud_bot.submit_site_request({"items": [{"name": "Item", "quantity": 100}]}, _request_from_ip())
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertEqual(cloud_bot.tg_app_global.bot.messages, [])
+
+    async def test_external_request_rejects_oversized_fields(self):
+        with self.assertRaises(cloud_bot.HTTPException) as raised:
+            await cloud_bot.submit_site_request({"customer": {"name": "x" * 101}}, _request_from_ip())
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertEqual(cloud_bot.tg_app_global.bot.messages, [])
+
+    async def test_external_request_rejects_too_many_items(self):
+        with self.assertRaises(cloud_bot.HTTPException) as raised:
+            await cloud_bot.submit_site_request({"items": [{"name": "Item", "quantity": 1}] * 31}, _request_from_ip())
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertEqual(cloud_bot.tg_app_global.bot.messages, [])
+
+    async def test_external_request_rejects_oversized_body(self):
+        request = _request_from_ip()
+        request.scope["headers"] = [(b"content-length", b"20000")]
+        with self.assertRaises(cloud_bot.HTTPException) as raised:
+            await cloud_bot.submit_site_request({"customer": {"name": "Customer"}}, request)
+        self.assertEqual(raised.exception.status_code, 413)
+        self.assertEqual(cloud_bot.tg_app_global.bot.messages, [])
+
+    async def test_generated_app_route_rejects_malformed_site_id(self):
+        for site_id in ("../escape", "bad/id", "", "x" * 101):
+            with self.subTest(site_id=site_id):
+                with self.assertRaises(cloud_bot.HTTPException) as raised:
+                    await cloud_bot.serve_generated_app(site_id)
+                self.assertEqual(raised.exception.status_code, 404)
+
 
 
 class StorageReliabilityTests(unittest.TestCase):
