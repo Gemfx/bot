@@ -106,6 +106,41 @@ class MiniAppSafetyTests(unittest.TestCase):
         self.assertIn("--accent:#10b981", html)
 
 
+class MiniAppDesignUpgradeTests(unittest.TestCase):
+    def test_supported_design_styles_are_applied(self):
+        for style in ("minimalist", "luxury", "modern", "corporate", "creative", "futuristic", "elegant"):
+            with self.subTest(style=style):
+                html = cloud_bot.render_interactive_webapp({"type": "agency", "design_style": style})
+                self.assertIn(f'data-design-style="{style}"', html)
+
+    def test_unknown_design_style_falls_back_to_modern(self):
+        html = cloud_bot.render_interactive_webapp({"design_style": 'modern" onload="alert(1)'})
+        self.assertIn('data-design-style="modern"', html)
+        self.assertNotIn('onload="alert(1)', html)
+
+    def test_visitor_theme_toggle_and_reduced_motion_support_exist(self):
+        html = cloud_bot.render_interactive_webapp({"animations": True})
+        self.assertIn('id="themeToggle"', html)
+        self.assertIn('Switch to dark theme', html)
+        self.assertIn('prefers-reduced-motion:reduce', html)
+        self.assertIn('data-animations="on"', html)
+
+    def test_animation_can_be_disabled(self):
+        html = cloud_bot.render_interactive_webapp({"animations": False})
+        self.assertIn('data-animations="off"', html)
+
+    def test_seo_and_social_preview_metadata_are_escaped(self):
+        html = cloud_bot.render_interactive_webapp({
+            "title": 'A Brand "Online"',
+            "desc": '<script>alert("x")</script> Useful description',
+        })
+        self.assertIn('<meta name="description"', html)
+        self.assertIn('property="og:title"', html)
+        self.assertIn('name="twitter:card"', html)
+        self.assertIn('application/ld+json', html)
+        self.assertNotIn('<script>alert("x")</script>', html)
+
+
 class MiniAppInputHardeningTests(unittest.TestCase):
     def test_renderer_restricts_untrusted_site_type_before_html_interpolation(self):
         html = cloud_bot.render_interactive_webapp({
