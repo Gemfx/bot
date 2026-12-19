@@ -1776,7 +1776,7 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
     except Exception as e:
         print(f"[!] Mini-App build failed: {e}")
-        await update.message.reply_text(f"❌ Build failed: {e}")
+        await update.message.reply_text("❌ We couldn’t complete your Mini-App build. Please try again. If the problem continues, contact the administrator.")
 
     return ConversationHandler.END
 

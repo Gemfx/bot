@@ -392,3 +392,24 @@ class PublicEndpointExposureTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(cloud_bot, "TELEGRAM_API_ID", 123456), \
              patch.object(cloud_bot, "TELEGRAM_API_HASH", "configured-test-hash"):
             self.assertTrue(cloud_bot.telegram_session_credentials_configured())
+
+class BuildErrorPrivacyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_build_failure_does_not_expose_internal_exception_to_user(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            message=message,
+            effective_user=SimpleNamespace(id=12345),
+        )
+        context = SimpleNamespace(user_data={"build_data": {"type": "store", "title": "Test Store"}})
+
+        with patch.object(cloud_bot, "render_interactive_webapp", side_effect=RuntimeError("private storage endpoint details")):
+            await cloud_bot.build_step_theme(update, context)
+
+        replies = [call.args[0] for call in message.reply_text.await_args_list]
+        self.assertEqual(len(replies), 2)
+        self.assertIn("couldn’t complete your Mini-App build", replies[-1])
+        self.assertNotIn("private storage endpoint details", replies[-1])
+
