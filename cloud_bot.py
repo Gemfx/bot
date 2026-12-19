@@ -483,6 +483,60 @@ body[data-site-type="saas"] .card-art,body[data-site-type="education"] .card-art
 body[data-site-type="booking"] .hero-art,body[data-site-type="agency"] .hero-art,body[data-site-type="events"] .hero-art,body[data-site-type="fitness"] .hero-art{{background:radial-gradient(circle at 75% 22%,#fff 0 8%,transparent 30%),linear-gradient(135deg,color-mix(in srgb,var(--accent) 30%,#fff),#e8e9e3 58%,#d4ddd5)}}
 @media(max-width:760px){{.hero{{min-height:0}}.hero-art{{min-height:245px}}.section{{padding-top:34px}}}}
 @media(prefers-reduced-motion:reduce){{*,*::before,*::after{{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}}}
+
+/* Phase 3: category-specific page composition */
+body[data-site-type="restaurant"] .grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}}
+body[data-site-type="restaurant"] .card{{display:grid;grid-template-columns:38% 1fr;min-height:190px}}
+body[data-site-type="restaurant"] .card-art{{height:100%;min-height:190px}}
+body[data-site-type="restaurant"] .card-body{{justify-content:center}}
+body[data-site-type="real_estate"] .grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}}
+body[data-site-type="real_estate"] .card-art{{height:230px}}
+body[data-site-type="real_estate"] .card-body{{padding:23px}}
+body[data-site-type="portfolio"] .grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}}
+body[data-site-type="portfolio"] .card:nth-child(4n+1){{grid-row:span 2}}
+body[data-site-type="portfolio"] .card:nth-child(4n+1) .card-art{{height:100%;min-height:330px}}
+body[data-site-type="portfolio"] .card:not(:nth-child(4n+1)) .card-art{{height:155px}}
+body[data-site-type="education"] .grid,body[data-site-type="saas"] .grid{{grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}}
+body[data-site-type="education"] .card,body[data-site-type="saas"] .card{{border-top:3px solid var(--accent)}}
+body[data-site-type="education"] .card-art,body[data-site-type="saas"] .card-art{{height:125px}}
+body[data-site-type="events"] .grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}}
+body[data-site-type="events"] .card{{display:grid;grid-template-columns:42% 1fr}}
+body[data-site-type="events"] .card-art{{height:100%;min-height:205px}}
+body[data-site-type="fitness"] .grid{{grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}}
+body[data-site-type="fitness"] .card{{border-radius:26px}}
+body[data-site-type="fitness"] .card:nth-child(2){{outline:2px solid var(--accent);outline-offset:3px}}
+body[data-site-type="booking"] .grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}}
+body[data-site-type="booking"] .card{{display:grid;grid-template-columns:105px 1fr;min-height:150px}}
+body[data-site-type="booking"] .card-art{{height:100%;min-height:150px}}
+body[data-site-type="booking"] .card-body{{padding:16px}}
+body[data-site-type="agency"] .grid{{grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}}
+body[data-site-type="agency"] .card{{border-radius:8px;box-shadow:none}}
+body[data-site-type="agency"] .card-art{{height:115px}}
+body[data-site-type="blog"] .grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}}
+body[data-site-type="blog"] .card{{border:0;border-radius:4px;box-shadow:none;background:transparent}}
+body[data-site-type="blog"] .card-art{{height:220px;border-radius:4px}}
+body[data-site-type="blog"] .card-body{{padding:16px 0}}
+body[data-site-type="crypto"] .grid{{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}}
+body[data-site-type="crypto"] .card{{border-radius:14px}}
+body[data-site-type="crypto"] .card-art{{height:100px}}
+body[data-site-type="store"] .grid{{grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}}
+body[data-site-type="store"] .card-art{{height:205px}}
+body[data-site-type="custom"] .card:nth-child(even){{transform:translateY(12px)}}
+@media(max-width:760px){{
+ body[data-site-type="restaurant"] .grid,body[data-site-type="real_estate"] .grid,body[data-site-type="portfolio"] .grid,body[data-site-type="events"] .grid,body[data-site-type="blog"] .grid{{grid-template-columns:1fr}}
+ body[data-site-type="restaurant"] .card,body[data-site-type="events"] .card{{grid-template-columns:36% 1fr}}
+ body[data-site-type="portfolio"] .card:nth-child(4n+1){{grid-row:auto}}
+ body[data-site-type="portfolio"] .card:nth-child(4n+1) .card-art{{height:190px;min-height:190px}}
+ body[data-site-type="education"] .grid,body[data-site-type="saas"] .grid,body[data-site-type="fitness"] .grid,body[data-site-type="agency"] .grid{{grid-template-columns:repeat(2,minmax(0,1fr))}}
+ body[data-site-type="booking"] .grid{{grid-template-columns:1fr}}
+ body[data-site-type="crypto"] .grid,body[data-site-type="store"] .grid{{grid-template-columns:repeat(2,minmax(0,1fr))}}
+}}
+@media(max-width:420px){{
+ body[data-site-type="restaurant"] .card,body[data-site-type="events"] .card,body[data-site-type="booking"] .card{{grid-template-columns:1fr}}
+ body[data-site-type="restaurant"] .card-art,body[data-site-type="events"] .card-art,body[data-site-type="booking"] .card-art{{height:145px;min-height:145px}}
+ body[data-site-type="education"] .grid,body[data-site-type="saas"] .grid,body[data-site-type="fitness"] .grid,body[data-site-type="agency"] .grid,body[data-site-type="crypto"] .grid,body[data-site-type="store"] .grid{{grid-template-columns:1fr}}
+}}
+
 </style></head><body data-site-type="{app_type}">
 <div class="announcement">A considered experience, made around you</div>
 <header><nav class="nav"><a class="brand" href="#home"><span class="brand-mark"></span>{safe_title}</a><div class="navlinks"><a href="#home">Home</a><a href="#offerings">{safe_section}</a><a href="#about">About</a><a href="#contact">Contact</a></div><button class="nav-cta" id="navAction">{'View bag' if app_type == 'store' else 'Get started'}</button></nav></header>
