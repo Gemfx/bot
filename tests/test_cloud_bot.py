@@ -193,7 +193,7 @@ class StorageReliabilityTests(unittest.TestCase):
         with patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \
              patch.object(cloud_bot, "SUPABASE_URL", "https://storage.example"), \
              patch.object(cloud_bot, "SUPABASE_SERVICE_ROLE_KEY", "test-key"), \
-             patch.object(cloud_bot, "requests") as requests_module, \
+             patch.object(cloud_bot.requests, "request") as request_mock, \
              patch.object(cloud_bot.time, "sleep"):
             request_mock.side_effect = [requests.ConnectionError("temporary"), response]
             result = cloud_bot.supabase_storage_request("GET", "sites/app_test.html")
@@ -210,7 +210,7 @@ class StorageReliabilityTests(unittest.TestCase):
         with patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \
              patch.object(cloud_bot, "SUPABASE_URL", "https://storage.example"), \
              patch.object(cloud_bot, "SUPABASE_SERVICE_ROLE_KEY", "test-key"), \
-             patch.object(cloud_bot, "requests") as requests_module, \
+             patch.object(cloud_bot.requests, "request") as request_mock, \
              patch.object(cloud_bot.time, "sleep"):
             request_mock.return_value = response
             with self.assertRaises(requests.HTTPError):
