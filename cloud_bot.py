@@ -345,19 +345,63 @@ async def generated_site_image(site_id: str):
         raise HTTPException(status_code=404, detail="Image not found.")
 
 
-@api_app.get("/apps/{site_id}", response_class=HTMLResponse)
-async def serve_generated_app(site_id: str):
+SITE_PAGE_SLUGS = frozenset({"home", "services", "about", "contact"})
+
+
+def render_site_page(html_code: str, site_id: str, page_slug: str) -> str:
+    """Render a page-specific view while keeping shared site scripts and interactions intact."""
+    if page_slug not in SITE_PAGE_SLUGS:
+        raise ValueError("Unsupported website page.")
+    page_css = """
+body[data-current-page="home"] #offerings,body[data-current-page="home"] #about,body[data-current-page="home"] footer{display:none}
+body[data-current-page="services"] #home>.hero,body[data-current-page="services"] #home>.trust,body[data-current-page="services"] #about,body[data-current-page="services"] footer{display:none}
+body[data-current-page="about"] #home>.hero,body[data-current-page="about"] #home>.trust,body[data-current-page="about"] #offerings,body[data-current-page="about"] footer{display:none}
+body[data-current-page="contact"] #home>.hero,body[data-current-page="contact"] #home>.trust,body[data-current-page="contact"] #offerings,body[data-current-page="contact"] #about{display:none}
+"""
+    html_code = html_code.replace("<body ", f'<body data-current-page="{page_slug}" ')
+    html_code = html_code.replace("</style>", page_css + "</style>", 1)
+    base = f"/apps/{site_id}"
+    nav_links = (
+        f'<a href="{base}/home">Home</a>'
+        f'<a href="{base}/services">Services</a>'
+        f'<a href="{base}/about">About</a>'
+        f'<a href="{base}/contact">Contact</a>'
+    )
+    html_code = re.sub(
+        r'<div class="navlinks">.*?</div>',
+        '<div class="navlinks">' + nav_links + '</div>',
+        html_code,
+        count=1,
+        flags=re.DOTALL,
+    )
+    html_code = html_code.replace('href="#home"', f'href="{base}/home"', 1)
+    return html_code
+
+
+async def get_generated_site_html(site_id: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id):
         raise HTTPException(status_code=404, detail="Generated Web App not found.")
-    file_path = os.path.join(GENERATED_SITES_DIR, f"{site_id}.html")
-    if os.path.exists(file_path):
-        return FileResponse(file_path, media_type="text/html")
     try:
-        restored_path = await asyncio.to_thread(ensure_site_file_available, site_id)
-        return FileResponse(restored_path, media_type="text/html")
+        path = await asyncio.to_thread(ensure_site_file_available, site_id)
+        with open(path, "r", encoding="utf-8") as handle:
+            return handle.read()
     except Exception as exc:
         print(f"[!] Could not restore Mini-App {site_id} from Supabase: {exc}")
         raise HTTPException(status_code=404, detail="Generated Web App not found in local storage or Supabase.")
+
+
+@api_app.get("/apps/{site_id}", response_class=HTMLResponse)
+async def serve_generated_app(site_id: str):
+    html_code = await get_generated_site_html(site_id)
+    return HTMLResponse(render_site_page(html_code, site_id, "home"))
+
+
+@api_app.get("/apps/{site_id}/{page_slug}", response_class=HTMLResponse)
+async def serve_generated_app_page(site_id: str, page_slug: str):
+    if page_slug not in SITE_PAGE_SLUGS:
+        raise HTTPException(status_code=404, detail="Website page not found.")
+    html_code = await get_generated_site_html(site_id)
+    return HTMLResponse(render_site_page(html_code, site_id, page_slug))
 
 def get_active_edit_preview(token: str):
     draft = EDIT_PREVIEW_DRAFTS.get(token)
