@@ -5,6 +5,20 @@ import cloud_bot
 
 
 class MiniAppSafetyTests(unittest.TestCase):
+    def test_telegram_token_uses_canonical_environment_name(self):
+        token = cloud_bot.resolve_telegram_bot_token({
+            "TELEGRAM_BOT_TOKEN": " canonical-token ",
+            "TELEGRAM_TOKEN": "legacy-token",
+        })
+        self.assertEqual(token, "canonical-token")
+
+    def test_telegram_token_supports_legacy_environment_name(self):
+        token = cloud_bot.resolve_telegram_bot_token({"TELEGRAM_TOKEN": " legacy-token "})
+        self.assertEqual(token, "legacy-token")
+
+    def test_telegram_token_is_empty_when_not_configured(self):
+        self.assertEqual(cloud_bot.resolve_telegram_bot_token({}), "")
+
     def test_owner_check_rejects_unknown_user(self):
         self.assertFalse(cloud_bot.is_telegram_owner("unlisted-user"))
 
