@@ -56,6 +56,22 @@ def is_discord_owner(user_id) -> bool:
 # TRADING & PRICE ALERT UTILITIES
 # ==========================================
 ACTIVE_ALERTS = []
+COMMAND_RATE_LIMITS = {}
+
+
+def allow_command_request(platform: str, user_id, command: str, limit: int = 5, window: int = 60) -> bool:
+    """Limit costly public commands per user and command, using a monotonic clock."""
+    if user_id is None:
+        return False
+    now = time.monotonic()
+    key = (platform, str(user_id), command)
+    recent = [stamp for stamp in COMMAND_RATE_LIMITS.get(key, []) if now - stamp < window]
+    if len(recent) >= limit:
+        COMMAND_RATE_LIMITS[key] = recent
+        return False
+    recent.append(now)
+    COMMAND_RATE_LIMITS[key] = recent
+    return True
 
 TICKER_MAP = {
     "usdt": "tether",
@@ -470,6 +486,8 @@ async def tg_shutdown(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await execute_system_command("shutdown /s /t 10")
 
 async def tg_ai(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not allow_command_request("telegram", update.effective_user.id if update.effective_user else None, "ai"):
+        return await update.message.reply_text("Please slow down and try again in a minute.")
     prompt = " ".join(context.args)
     if not prompt: return await update.message.reply_text("Usage: /ai <prompt>")
     
@@ -478,6 +496,8 @@ async def tg_ai(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await msg.edit_text(reply[:3800])
 
 async def tg_crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not allow_command_request("telegram", update.effective_user.id if update.effective_user else None, "crypto"):
+        return await update.message.reply_text("Please slow down and try again in a minute.")
     symbol = context.args[0] if context.args else "bitcoin"
     price = await asyncio.to_thread(fetch_pair_price, symbol, "crypto")
     if price is not None:
@@ -486,6 +506,8 @@ async def tg_crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"❌ Ticker '{symbol}' not found or unsupported.")
 
 async def tg_forex(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not allow_command_request("telegram", update.effective_user.id if update.effective_user else None, "forex"):
+        return await update.message.reply_text("Please slow down and try again in a minute.")
     symbol = context.args[0] if context.args else "eurusd"
     price = await asyncio.to_thread(fetch_pair_price, symbol, "forex")
     if price is not None:
@@ -494,12 +516,16 @@ async def tg_forex(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"❌ Forex pair '{symbol}' not found.")
 
 async def tg_predict(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not allow_command_request("telegram", update.effective_user.id if update.effective_user else None, "predict"):
+        return await update.message.reply_text("Please slow down and try again in a minute.")
     symbol = context.args[0] if context.args else "bitcoin"
     msg = await update.message.reply_text(f"📊 Analyzing market data for **{symbol.upper()}**...", parse_mode="Markdown")
     analysis = await asyncio.to_thread(analyze_market_trend, symbol)
     await msg.edit_text(analysis)
 
 async def tg_set_alert(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not allow_command_request("telegram", update.effective_user.id if update.effective_user else None, "alert"):
+        return await update.message.reply_text("Please slow down and try again in a minute.")
     if len(context.args) < 4:
         return await update.message.reply_text(
             "⚠️ Usage: `/alert <crypto|forex> <symbol> <target_price> <above|below>`\n"
@@ -525,6 +551,7 @@ async def tg_set_alert(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ACTIVE_ALERTS.append({
         "platform": "telegram",
         "channel_id": update.effective_chat.id,
+        "user_id": update.effective_user.id if update.effective_user else None,
         "symbol": symbol,
         "target_price": target_price,
         "condition": condition,
@@ -540,7 +567,7 @@ async def tg_set_alert(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 async def tg_list_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_alerts = [a for a in ACTIVE_ALERTS if a["channel_id"] == update.effective_chat.id]
+    chat_alerts = [a for a in ACTIVE_ALERTS if a.get("platform") == "telegram" and a.get("channel_id") == update.effective_chat.id and a.get("user_id") == (update.effective_user.id if update.effective_user else None)]
     if not chat_alerts:
         return await update.message.reply_text("No active price alerts set.")
     
@@ -551,7 +578,7 @@ async def tg_list_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def tg_clear_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global ACTIVE_ALERTS
-    ACTIVE_ALERTS = [a for a in ACTIVE_ALERTS if a["channel_id"] != update.effective_chat.id]
+    ACTIVE_ALERTS = [a for a in ACTIVE_ALERTS if not (a.get("platform") == "telegram" and a.get("channel_id") == update.effective_chat.id and a.get("user_id") == (update.effective_user.id if update.effective_user else None))]
     await update.message.reply_text("🧹 All price alerts cleared.")
 
 # ==========================================
@@ -660,12 +687,16 @@ async def discord_processes(ctx):
 
 @discord_bot.command(name="ai")
 async def discord_ai(ctx, *, prompt: str):
+    if not allow_command_request("discord", ctx.author.id, "ai"):
+        return await ctx.send("Please slow down and try again in a minute.")
     msg = await ctx.send("Thinking...")
     reply = await asyncio.to_thread(generate_ai_response, prompt)
     await msg.edit(content=reply[:1900])
 
 @discord_bot.command(name="crypto")
 async def discord_crypto(ctx, ticker: str):
+    if not allow_command_request("discord", ctx.author.id, "crypto"):
+        return await ctx.send("Please slow down and try again in a minute.")
     price = await asyncio.to_thread(fetch_pair_price, ticker, "crypto")
     if price is not None:
         await ctx.send(f"💵 **{ticker.upper()} Price:** ${price:,.4f}")
@@ -674,6 +705,8 @@ async def discord_crypto(ctx, ticker: str):
 
 @discord_bot.command(name="forex")
 async def discord_forex(ctx, symbol: str):
+    if not allow_command_request("discord", ctx.author.id, "forex"):
+        return await ctx.send("Please slow down and try again in a minute.")
     price = await asyncio.to_thread(fetch_pair_price, symbol, "forex")
     if price is not None:
         await ctx.send(f"💱 **{symbol.upper()} Rate:** {price:,.4f}")
@@ -682,12 +715,16 @@ async def discord_forex(ctx, symbol: str):
 
 @discord_bot.command(name="predict")
 async def discord_predict(ctx, symbol: str = "bitcoin"):
+    if not allow_command_request("discord", ctx.author.id, "predict"):
+        return await ctx.send("Please slow down and try again in a minute.")
     msg = await ctx.send(f"📊 Analyzing market trend for **{symbol.upper()}**...")
     analysis = await asyncio.to_thread(analyze_market_trend, symbol)
     await msg.edit(content=analysis[:1900])
 
 @discord_bot.command(name="alert")
 async def discord_set_alert(ctx, asset_type: str, symbol: str, target_price: float, condition: str):
+    if not allow_command_request("discord", ctx.author.id, "alert"):
+        return await ctx.send("Please slow down and try again in a minute.")
     asset_type = asset_type.lower()
     symbol = symbol.lower()
     condition = condition.lower()
@@ -702,6 +739,7 @@ async def discord_set_alert(ctx, asset_type: str, symbol: str, target_price: flo
     ACTIVE_ALERTS.append({
         "platform": "discord",
         "channel_id": ctx.channel.id,
+        "user_id": ctx.author.id,
         "symbol": symbol,
         "target_price": target_price,
         "condition": condition,
@@ -717,7 +755,7 @@ async def discord_set_alert(ctx, asset_type: str, symbol: str, target_price: flo
 
 @discord_bot.command(name="alerts")
 async def discord_list_alerts(ctx):
-    channel_alerts = [a for a in ACTIVE_ALERTS if a.get("channel_id") == ctx.channel.id]
+    channel_alerts = [a for a in ACTIVE_ALERTS if a.get("platform") == "discord" and a.get("channel_id") == ctx.channel.id and a.get("user_id") == ctx.author.id]
     if not channel_alerts:
         return await ctx.send("No active price alerts set in this channel.")
     
@@ -729,7 +767,7 @@ async def discord_list_alerts(ctx):
 @discord_bot.command(name="clearalerts")
 async def discord_clear_alerts(ctx):
     global ACTIVE_ALERTS
-    ACTIVE_ALERTS = [a for a in ACTIVE_ALERTS if a.get("channel_id") != ctx.channel.id]
+    ACTIVE_ALERTS = [a for a in ACTIVE_ALERTS if not (a.get("platform") == "discord" and a.get("channel_id") == ctx.channel.id and a.get("user_id") == ctx.author.id)]
     await ctx.send("🧹 All price alerts cleared for this channel.")
 
 # ==========================================
