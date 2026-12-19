@@ -105,6 +105,22 @@ class MiniAppSafetyTests(unittest.TestCase):
         })
         self.assertIn("--accent:#10b981", html)
 
+    def test_mobile_navigation_has_accessible_toggle_and_menu(self):
+        html = cloud_bot.render_interactive_webapp({"type": "agency", "title": "Demo"})
+        self.assertIn('id="mobileMenuToggle"', html)
+        self.assertIn('aria-expanded="false"', html)
+        self.assertIn('aria-controls="siteNavLinks"', html)
+        self.assertIn('id="siteNavLinks"', html)
+        self.assertIn("function closeMobileMenu()", html)
+        self.assertIn("siteNav.querySelectorAll('a')", html)
+        self.assertIn(".nav.menu-open .navlinks", html)
+
+    def test_mobile_navigation_starts_hidden_until_menu_is_opened(self):
+        html = cloud_bot.render_interactive_webapp({"type": "agency"})
+        self.assertIn("@media(max-width:760px)", html)
+        self.assertIn(".mobile-menu-toggle{{display:inline-flex", html)
+        self.assertIn(".navlinks{{display:none;position:absolute", html)
+
     def test_enquiry_form_has_accessible_validation_feedback(self):
         html = cloud_bot.render_interactive_webapp({"type": "agency", "title": "Demo"})
         self.assertIn('id="requestFeedback"', html)
