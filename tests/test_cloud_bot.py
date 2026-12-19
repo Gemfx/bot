@@ -115,6 +115,12 @@ class MiniAppSafetyTests(unittest.TestCase):
         self.assertIn("siteNav.querySelectorAll('a')", html)
         self.assertIn(".nav.menu-open .navlinks", html)
 
+    def test_generated_site_response_sets_browser_security_headers(self):
+        response = cloud_bot.generated_site_response("<html><body>Demo</body></html>")
+        self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(response.headers["Referrer-Policy"], "strict-origin-when-cross-origin")
+        self.assertEqual(response.headers["Permissions-Policy"], "camera=(), microphone=(), geolocation=()")
+
     def test_generated_pages_include_accessible_breadcrumbs_and_schema(self):
         html = '<html><head><title>Demo</title><meta name="description" content="A demo site"></head><body><main id="home"><h1>Demo</h1></main></body></html>'
         rendered = cloud_bot.render_site_page(html, "demo_123", "services", "https://example.com/apps/demo_123/services")
