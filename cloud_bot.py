@@ -879,6 +879,10 @@ async def tg_edit_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     parts = query.data.split(':')
     if len(parts) == 2 and parts[0] == 'edit':
         site_id = parts[1]
+        if site_id == 'cancel':
+            context.user_data.pop('pending_site_edit', None)
+            await query.edit_message_text('Editing cancelled.')
+            return
         project = next((p for p in load_saved_projects() if str(p.get('user_id')) == str(user_id) and p.get('site_id') == site_id), None)
         if not project:
             await query.edit_message_text('Saved Mini-App not found. Send /edit to refresh the list.'); return
@@ -903,8 +907,13 @@ async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
     args = context.args or []
     projects = [p for p in load_saved_projects() if str(p.get('user_id')) == str(user_id)]
     if not args:
-        rows = [f"{p.get('site_id')} — {p.get('title', 'Untitled')}" for p in projects[-20:]]
-        await update.message.reply_text('Update a saved Mini-App without changing its URL.\n\nYour saved apps:\n' + ('\n'.join(rows) if rows else 'No saved apps yet.') + '\n\nCommands:\n/edit SITE_ID title New name\n/edit SITE_ID desc New description\n/edit SITE_ID items Item One, Item Two\n/edit SITE_ID color #16A34A')
+        if not projects:
+            await update.message.reply_text('You have no saved Mini-Apps yet. Create one with /build.')
+            return
+        visible = projects[-20:]
+        keyboard = [[InlineKeyboardButton(str(p.get('title', 'Untitled'))[:55], callback_data=f"edit:{p.get('site_id')}")] for p in reversed(visible)]
+        keyboard.append([InlineKeyboardButton('Cancel', callback_data='edit:cancel')])
+        await update.message.reply_text('Select the saved Mini-App you want to update:', reply_markup=InlineKeyboardMarkup(keyboard))
         return
     if len(args) < 3:
         await update.message.reply_text('Usage: /edit SITE_ID title New name (or desc, items, color). Use /edit to see your saved app IDs.')
