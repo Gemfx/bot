@@ -278,6 +278,36 @@ class StorageReliabilityTests(unittest.TestCase):
         self.assertEqual(request_mock.call_count, 1)
 
 
+class StorageFallbackTests(unittest.TestCase):
+    def test_project_index_uses_local_cache_when_supabase_is_temporarily_unavailable(self):
+        import json
+        import tempfile
+        import requests
+
+        cached_projects = [{"site_id": "app_cached", "title": "Cached site"}]
+        with tempfile.TemporaryDirectory() as folder:
+            cache_path = os.path.join(folder, "projects.json")
+            with open(cache_path, "w", encoding="utf-8") as handle:
+                json.dump(cached_projects, handle)
+            with patch.object(cloud_bot, "PROJECTS_INDEX_PATH", cache_path), \\
+                 patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \\
+                 patch.object(cloud_bot, "download_projects_index", side_effect=requests.ConnectionError("offline")):
+                self.assertEqual(cloud_bot.load_saved_projects(), cached_projects)
+
+    def test_project_index_is_not_reported_saved_when_supabase_write_fails(self):
+        import tempfile
+
+        projects = [{"site_id": "app_new", "title": "New site"}]
+        with tempfile.TemporaryDirectory() as folder:
+            cache_path = os.path.join(folder, "projects.json")
+            with patch.object(cloud_bot, "PROJECTS_INDEX_PATH", cache_path), \\
+                 patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \\
+                 patch.object(cloud_bot, "upload_projects_index", side_effect=RuntimeError("storage unavailable")):
+                with self.assertRaisesRegex(RuntimeError, "storage unavailable"):
+                    cloud_bot.save_saved_projects(projects)
+            self.assertFalse(os.path.exists(cache_path))
+
+
 class DashboardAccessTests(unittest.IsolatedAsyncioTestCase):
     async def test_dashboard_callback_rejects_non_owner_before_loading_projects(self):
         class FakeQuery:
