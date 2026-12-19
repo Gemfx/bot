@@ -398,7 +398,7 @@ class BuildErrorPrivacyTests(unittest.IsolatedAsyncioTestCase):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock
 
-        message = SimpleNamespace(reply_text=AsyncMock())
+        message = SimpleNamespace(reply_text=AsyncMock(), text="emerald")
         update = SimpleNamespace(
             message=message,
             effective_user=SimpleNamespace(id=12345),
