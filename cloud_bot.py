@@ -1027,6 +1027,7 @@ async def tg_edit_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id if update.effective_user else None
     if not is_telegram_owner(user_id):
+        await update.effective_message.reply_text("This command is available to the bot owner only.")
         return
     args = context.args or []
     projects = [p for p in load_saved_projects() if str(p.get('user_id')) == str(user_id)]
@@ -1093,7 +1094,9 @@ async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def tg_myapps(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id if update.effective_user else None
-    if not is_telegram_owner(user_id): return
+    if not is_telegram_owner(user_id):
+        await update.effective_message.reply_text("This command is available to the bot owner only.")
+        return
     projects = [p for p in load_saved_projects() if str(p.get('user_id')) == str(user_id)]
     if not projects:
         await update.message.reply_text('No saved Mini-Apps found yet. Use /build to create one.'); return
@@ -1147,6 +1150,7 @@ async def tg_app_dashboard_callback(update: Update, context: ContextTypes.DEFAUL
 
 async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        await update.effective_message.reply_text("The Mini-App Builder is available to the bot owner only.")
         return ConversationHandler.END
 
     context.user_data["build_data"] = {}
@@ -1792,10 +1796,13 @@ async def build_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def tg_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "🤖 **Cloud Bot & Interactive Web Studio**\n\n"
-        "🛠 `/build` — Launch step-by-step Mini-App Builder\n"
+        "🔒 **Owner-only commands**\n"
+        "🛠 `/build` — Launch the Mini-App Builder\n"
         "📚 `/myapps` — View your saved Mini-Apps\n"
-        "❌ `/cancel` — Cancel active builder wizard\n"
-        "💵 `/crypto <ticker>` — Crypto Spot Price\n"
+        "✏️ `/edit` — Edit a saved Mini-App\n"
+        "❌ `/cancel` — Cancel your active builder wizard\n\n"
+        "🌍 **Available commands**\n"
+        "💵 `/crypto <ticker>` — Crypto spot price\n"
         "ℹ️ `/help` — Show commands",
         parse_mode="Markdown"
     )
