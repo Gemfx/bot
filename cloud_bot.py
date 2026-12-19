@@ -1027,7 +1027,8 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     return ConversationHandler.END
 
-async def build_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):    context.user_data.pop("build_data", None)
+async def build_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data.pop("build_data", None)
     await update.message.reply_text("❌ Mini-App builder cancelled.", reply_markup=ReplyKeyboardRemove())
     return ConversationHandler.END
 
