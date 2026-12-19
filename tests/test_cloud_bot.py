@@ -797,3 +797,29 @@ class CommandRateLimitTests(unittest.TestCase):
 
     def test_missing_user_is_rejected(self):
         self.assertFalse(cloud_bot.allow_command_request("telegram", None, "crypto"))
+
+class ContactValidationTests(unittest.TestCase):
+    def test_contact_validator_accepts_email_and_international_phone(self):
+        self.assertTrue(cloud_bot.is_valid_contact("customer@example.com"))
+        self.assertTrue(cloud_bot.is_valid_contact("+234 801 234 5678"))
+        self.assertTrue(cloud_bot.is_valid_contact("(212) 555-0123"))
+
+    def test_contact_validator_rejects_malformed_values(self):
+        for value in ("abcde", "customer@", "name@localhost", "12345", "+123456"):
+            with self.subTest(value=value):
+                self.assertFalse(cloud_bot.is_valid_contact(value))
+
+    def test_generated_request_form_uses_real_contact_validation(self):
+        html = cloud_bot.render_interactive_webapp({"type": "agency"})
+        self.assertIn("function isValidContact(value)", html)
+        self.assertIn("if(!isValidContact(contact))", html)
+
+    async def test_external_request_rejects_malformed_contact(self):
+        with patch.object(cloud_bot, "tg_app_global", _FakeTelegramApp()), \
+             patch.object(cloud_bot, "TELEGRAM_OWNER_IDS", {"12345"}):
+            with self.assertRaises(cloud_bot.HTTPException) as raised:
+                await cloud_bot.submit_site_request(
+                    {"customer": {"name": "Ada", "contact": "not-a-contact"}},
+                    _request_from_ip("203.0.113.88"),
+                )
+        self.assertEqual(raised.exception.status_code, 400)

@@ -566,6 +566,21 @@ async def get_mining_status():
 
 
 @api_app.post("/api/site-request")
+def is_valid_contact(value: str) -> bool:
+    """Accept a conventional email address or an international phone number."""
+    if not isinstance(value, str):
+        return False
+    value = value.strip()
+    email_pattern = r"[A-Za-z0-9.!#$%&'*+/=?^_\`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+"
+    if re.fullmatch(email_pattern, value):
+        return True
+    phone_pattern = r"\+?[0-9][0-9\s().-]{5,18}"
+    if not re.fullmatch(phone_pattern, value):
+        return False
+    digit_count = len(re.sub(r"\D", "", value))
+    return 7 <= digit_count <= 15
+
+
 async def submit_site_request(payload: dict, request: Request):
     """Receive validated website requests submitted from an external browser."""
     if not isinstance(payload, dict):
@@ -597,6 +612,8 @@ async def submit_site_request(payload: dict, request: Request):
 
     customer_name = clean_text(customer.get("name"), "customer name", 100)
     customer_contact = clean_text(customer.get("contact"), "customer contact", 120)
+    if customer_contact and not is_valid_contact(customer_contact):
+        raise HTTPException(status_code=400, detail="Please provide a valid email address or phone number.")
     customer_when = clean_text(customer.get("when"), "preferred date/details", 120)
     customer_message = clean_text(customer.get("message"), "message", 500)
     title = clean_text(payload.get("title", payload.get("store", "Website")), "website title", 100, "Website")
@@ -1094,6 +1111,12 @@ const themeToggle=$('themeToggle');
 if(themeToggle){{themeToggle.addEventListener('click',()=>{{const dark=document.body.dataset.theme!=='dark';document.body.dataset.theme=dark?'dark':'light';themeToggle.textContent=dark?'☀ Light':'☾ Dark';themeToggle.setAttribute('aria-label',dark?'Switch to light theme':'Switch to dark theme');}});}}
 function toast(message) {{ $('toast').textContent=message; $('toast').classList.add('show'); setTimeout(()=>$('toast').classList.remove('show'),3000); }}
 let requestInFlight = false;
+function isValidContact(value) {{
+  const emailPattern=/^[A-Za-z0-9.!#$%&'*+\/=?^_\`{{|}}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{{0,61}}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{{0,61}}[A-Za-z0-9])?)+$/;
+  const phonePattern=/^\+?[0-9][0-9\s().-]{{5,18}}$/;
+  const digits=value.replace(/\D/g,'').length;
+  return emailPattern.test(value) || (phonePattern.test(value) && digits>=7 && digits<=15);
+}}
 async function sendRequest(payload, button) {{
   if (requestInFlight) {{ toast('Your request is already being sent. Please wait.'); return false; }}
   requestInFlight = true;
@@ -1128,7 +1151,7 @@ $('detailClose').onclick=closeDetails;$('detailModal').addEventListener('click',
 $('detailEnquire').onclick=()=>{{const item={{name:$('detailTitle').textContent,price:$('detailPrice').textContent}};closeDetails();openModal(item);}};
 $('detailModal').querySelector('.detail-card').addEventListener('keydown',e=>{{if(e.key!=='Tab')return;const nodes=[...$('detailModal').querySelectorAll('button,input,textarea,select,[href],[tabindex]:not([tabindex="-1"])')].filter(node=>!node.disabled);if(!nodes.length)return;const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&document.activeElement===first){{e.preventDefault();last.focus();}}else if(!e.shiftKey&&document.activeElement===last){{e.preventDefault();first.focus();}}}});
 $('modal').querySelector('.modal-card').addEventListener('keydown',e=>{{if(e.key!=='Tab')return;const nodes=[...$('modal').querySelectorAll('button,input,textarea,select,[href],[tabindex]:not([tabindex="-1"])')].filter(node=>!node.disabled);if(!nodes.length)return;const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&document.activeElement===first){{e.preventDefault();last.focus();}}else if(!e.shiftKey&&document.activeElement===last){{e.preventDefault();first.focus();}}}});
-$('requestForm').addEventListener('submit',async e=>{{e.preventDefault();if(requestInFlight)return;const form=e.target,feedback=$('requestFeedback'),name=form.elements.name.value.trim(),contact=form.elements.contact.value.trim();feedback.textContent='';feedback.dataset.state='';if(name.length<2){{feedback.textContent='Please enter your name (at least 2 characters).';feedback.dataset.state='error';form.elements.name.focus();return;}}if(contact.length<5){{feedback.textContent='Please enter a valid phone number or email address.';feedback.dataset.state='error';form.elements.contact.focus();return;}}const f=new FormData(form);const sent=await sendRequest({{type:APP.type==='booking'?'booking_request':APP.type==='store'?'store_enquiry':APP.type==='restaurant'?'food_order_enquiry':'contact_request',title:APP.title,item:form.dataset.item||'',customer:{{name,contact,when:String(f.get('when')||'').trim(),message:String(f.get('message')||'').trim()}}}},e.submitter);if(sent){{feedback.textContent='Your request was sent successfully. We will be in touch.';feedback.dataset.state='success';form.reset();closeModal();}}else{{feedback.textContent='We could not send your request. Please check your connection and try again.';feedback.dataset.state='error';}}}});
+$('requestForm').addEventListener('submit',async e=>{{e.preventDefault();if(requestInFlight)return;const form=e.target,feedback=$('requestFeedback'),name=form.elements.name.value.trim(),contact=form.elements.contact.value.trim();feedback.textContent='';feedback.dataset.state='';if(name.length<2){{feedback.textContent='Please enter your name (at least 2 characters).';feedback.dataset.state='error';form.elements.name.focus();return;}}if(!isValidContact(contact)){{feedback.textContent='Please enter a valid phone number or email address.';feedback.dataset.state='error';form.elements.contact.focus();return;}}const f=new FormData(form);const sent=await sendRequest({{type:APP.type==='booking'?'booking_request':APP.type==='store'?'store_enquiry':APP.type==='restaurant'?'food_order_enquiry':'contact_request',title:APP.title,item:form.dataset.item||'',customer:{{name,contact,when:String(f.get('when')||'').trim(),message:String(f.get('message')||'').trim()}}}},e.submitter);if(sent){{feedback.textContent='Your request was sent successfully. We will be in touch.';feedback.dataset.state='success';form.reset();closeModal();}}else{{feedback.textContent='We could not send your request. Please check your connection and try again.';feedback.dataset.state='error';}}}});
 
 function renderItems(){{ $('items').innerHTML=''; const photos=Array.isArray(APP.images)?APP.images:[]; const hero=$('home').querySelector('.hero-photo'); if(hero&&photos[0]){{hero.src=photos[0];hero.onerror=()=>hero.remove();}} APP.items.forEach((item,index)=>{{const card=document.createElement('article');card.className='card';card.dataset.category=item.category||'Other';card.dataset.price=item.price||'';card.style.setProperty('--card-index',index%12);const art=document.createElement('div');art.className='card-art';const photo=photos[index%Math.max(1,photos.length)];if(photo){{const img=document.createElement('img');img.className='card-photo';img.src=photo;img.alt=item.name;img.loading='lazy';img.decoding='async';img.referrerPolicy='no-referrer';img.onerror=()=>{{img.remove();art.classList.remove('has-photo');}};art.classList.add('has-photo');art.append(img);}}else{{art.textContent=['✦','◇','✧','◎','✺','◈'][index%6];}}const body=document.createElement('div');body.className='card-body';const h=document.createElement('h3');h.textContent=item.name;const p=document.createElement('p');p.textContent=item.symbol ? item.symbol+' · '+(item.id||'Digital asset') : 'Discover more about '+item.name+'. Contact us for details and availability.';const foot=document.createElement('div');foot.className='card-foot';const price=document.createElement('span');price.className='price';price.textContent=item.price;const btn=document.createElement('button');btn.className='item-btn';btn.textContent=APP.type==='store'?'Add to bag':APP.type==='crypto'?'View asset':APP.type==='blog'?'Read more':APP.type==='portfolio'?'Enquire':' '+({{booking:'Book now',restaurant:'Order enquiry',real_estate:'Request viewing',education:'Enquire now',events:'Reserve interest',fitness:'Choose plan',saas:'Get access',agency:'Request service'}}[APP.type]||'Get details');btn.onclick=()=>{{if(APP.type==='store'){{const existing=cart.find(x=>x.name===item.name&&x.price===item.price);if(existing)existing.quantity=Math.min(99,(existing.quantity||1)+1);else cart.push({{...item,quantity:1}});renderCart();openCart();}}else if(APP.type==='crypto'){{const url='https://www.coingecko.com/en/coins/'+encodeURIComponent(item.id||item.name.toLowerCase());if(tg)tg.openLink(url);else window.open(url,'_blank','noopener');}}else{{openDetails(item);}}}};foot.append(price,btn);body.append(h,p,foot);card.append(art,body);$('items').append(card);}});}}
 function renderCart(){{ $('cartItems').innerHTML='';let total=0;cart.forEach((item,i)=>{{const row=document.createElement('div');row.className='cart-line';const details=document.createElement('div');const name=document.createElement('strong');name.textContent=item.name+' · '+item.price;const qty=document.createElement('div');qty.className='qty';const minus=document.createElement('button');minus.type='button';minus.textContent='−';minus.setAttribute('aria-label','Decrease '+item.name+' quantity');minus.onclick=()=>{{item.quantity=Math.max(1,(item.quantity||1)-1);renderCart();}};const count=document.createElement('span');count.textContent=String(item.quantity||1);const plus=document.createElement('button');plus.type='button';plus.textContent='+';plus.setAttribute('aria-label','Increase '+item.name+' quantity');plus.onclick=()=>{{item.quantity=Math.min(99,(item.quantity||1)+1);renderCart();}};const remove=document.createElement('button');remove.type='button';remove.textContent='Remove';remove.className='secondary';remove.onclick=()=>{{cart.splice(i,1);renderCart();}};qty.append(minus,count,plus,remove);details.append(name,qty);row.append(details);$('cartItems').append(row);total+=item.quantity||1;}});$('cartCount').textContent=String(total);$('checkout').disabled=cart.length===0;$('checkout').style.opacity=cart.length===0?'.55':'1';persistCart();}}
