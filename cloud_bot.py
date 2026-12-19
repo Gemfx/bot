@@ -492,40 +492,49 @@ async def auto_claimer_loop(telethon_client, account_label="Account-1"):
 
 
 async def handle_webapp_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Forward Mini-App order requests to the configured bot owner."""
+    """Forward Mini-App orders, bookings and contact requests to the configured owner."""
     message = update.effective_message
     if not message or not message.web_app_data:
         return
-    import json
     try:
-        order = json.loads(message.web_app_data.data)
-        if order.get("type") != "store_order" or not isinstance(order.get("items"), list):
-            raise ValueError("Invalid order payload")
+        payload = json.loads(message.web_app_data.data)
+        request_type = str(payload.get("type", "contact_request"))[:50]
+        customer = payload.get("customer") if isinstance(payload.get("customer"), dict) else {}
         lines = [
-            "🛍️ New store order request",
-            f"Store: {str(order.get('store', 'Store'))[:100]}",
+            "📩 NEW WEBSITE REQUEST",
+            f"Website: {str(payload.get('title', payload.get('store', 'Website')))[:100]}",
+            f"Request: {request_type.replace('_', ' ').title()}",
             f"Customer Telegram ID: {update.effective_user.id if update.effective_user else 'Unknown'}",
-            "",
         ]
-        for item in order["items"][:50]:
-            name = str(item.get("name", "Item"))[:100]
-            price = str(item.get("price", "Price not listed"))[:50]
-            quantity = max(1, min(int(item.get("quantity", 1)), 99))
-            lines.append(f"• {quantity} × {name} — {price}")
+        if customer:
+            lines.extend([
+                f"Name: {str(customer.get('name', 'Not provided'))[:100]}",
+                f"Contact: {str(customer.get('contact', 'Not provided'))[:120]}",
+                f"Preferred date/details: {str(customer.get('when', 'Not provided'))[:120]}",
+                f"Message: {str(customer.get('message', ''))[:500]}",
+            ])
+        if payload.get("item"):
+            lines.append(f"Selected: {str(payload.get('item'))[:150]}")
+        order_items = payload.get("items", [])
+        if isinstance(order_items, list):
+            lines.append("Items:")
+            for item in order_items[:50]:
+                if isinstance(item, dict):
+                    lines.append(f"• {max(1, min(int(item.get('quantity', 1)), 99))} × {str(item.get('name', 'Item'))[:100]} — {str(item.get('price', 'Price on request'))[:50]}")
         sent = False
         for owner_id in TELEGRAM_OWNER_IDS:
             try:
                 await context.bot.send_message(chat_id=int(owner_id), text="\n".join(lines))
                 sent = True
             except Exception as exc:
-                print(f"[!] Could not forward Mini-App order to owner {owner_id}: {exc}")
+                print(f"[!] Could not forward website request to owner {owner_id}: {exc}")
         if sent:
-            await message.reply_text("✅ Your order request has been sent to the store. The owner will follow up with you.")
+            await message.reply_text("✅ Your request has been sent. The website owner will follow up with you.")
         else:
-            await message.reply_text("We couldn't deliver your order request right now. Please try again later.")
+            await message.reply_text("We couldn't deliver your request right now. Please try again later.")
     except Exception as exc:
-        print(f"[!] Invalid Mini-App order: {exc}")
-        await message.reply_text("Sorry, we couldn't process that order. Please try again.")
+        print(f"[!] Invalid Mini-App request: {exc}")
+        await message.reply_text("Sorry, we couldn't process that request. Please try again.")
 
 
 def load_saved_projects() -> list:
