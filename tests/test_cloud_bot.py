@@ -115,6 +115,14 @@ class MiniAppSafetyTests(unittest.TestCase):
         self.assertIn("siteNav.querySelectorAll('a')", html)
         self.assertIn(".nav.menu-open .navlinks", html)
 
+    def test_generated_pages_include_accessible_breadcrumbs_and_schema(self):
+        html = '<html><head><title>Demo</title><meta name="description" content="A demo site"></head><body><main id="home"><h1>Demo</h1></main></body></html>'
+        rendered = cloud_bot.render_site_page(html, "demo_123", "services", "https://example.com/apps/demo_123/services")
+        self.assertIn('aria-label="Breadcrumb"', rendered)
+        self.assertIn('aria-current="page">Services</span>', rendered)
+        self.assertIn('"@type": "BreadcrumbList"', rendered)
+        self.assertIn('"position": 2, "name": "Services"', rendered)
+
     def test_generated_site_sitemap_lists_all_public_pages(self):
         sitemap = cloud_bot.build_site_sitemap("demo_123", "https://example.com/")
         self.assertIn("<urlset", sitemap)
