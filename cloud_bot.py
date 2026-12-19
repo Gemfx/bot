@@ -285,12 +285,25 @@ async def serve_generated_app(site_id: str):
         print(f"[!] Could not restore Mini-App {safe_id} from Supabase: {exc}")
         raise HTTPException(status_code=404, detail="Generated Web App not found in local storage or Supabase.")
 
-@api_app.get("/preview/{token}", response_class=HTMLResponse)
-async def serve_edit_preview(token: str):
+def get_active_edit_preview(token: str):
     draft = EDIT_PREVIEW_DRAFTS.get(token)
     if not draft or draft.get("expires_at", 0) < time.time():
         EDIT_PREVIEW_DRAFTS.pop(token, None)
         raise HTTPException(status_code=404, detail="This preview has expired. Please create a new preview from /edit.")
+    return draft
+
+
+@api_app.get("/preview/{token}", response_class=HTMLResponse)
+async def serve_edit_preview(token: str):
+    get_active_edit_preview(token)
+    page = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Website preview</title><style>
+*{box-sizing:border-box}body{margin:0;background:#eef1ef;color:#17201d;font-family:Inter,system-ui,sans-serif}.bar{position:sticky;top:0;z-index:2;background:#fff;border-bottom:1px solid #dce3de;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.brand{font-weight:800}.controls{display:flex;gap:8px;flex-wrap:wrap}button{border:1px solid #d4ddd6;background:#fff;border-radius:9px;padding:9px 13px;font-weight:700;cursor:pointer}button[aria-pressed=true]{background:#17201d;color:#fff;border-color:#17201d}.stage{padding:22px 12px;display:flex;justify-content:center;min-height:calc(100vh - 58px)}iframe{display:block;width:100%;height:calc(100vh - 104px);min-height:600px;border:1px solid #d6ddd7;border-radius:14px;background:#fff;box-shadow:0 12px 40px #17201d18;transition:width .2s;max-width:100%}@media(max-width:600px){.stage{padding:10px 0}iframe{height:calc(100vh - 120px);border-radius:0}}</style></head><body><header class="bar"><div class="brand">Website preview</div><div class="controls" aria-label="Preview size"><button type="button" data-width="100%" aria-pressed="true">Desktop</button><button type="button" data-width="768px" aria-pressed="false">Tablet</button><button type="button" data-width="390px" aria-pressed="false">Mobile</button></div></header><main class="stage"><iframe title="Responsive website preview" src="/preview-content/""" + token + """"></iframe></main><script>const frame=document.querySelector('iframe');document.querySelectorAll('[data-width]').forEach(button=>button.addEventListener('click',()=>{frame.style.width=button.dataset.width;document.querySelectorAll('[data-width]').forEach(item=>item.setAttribute('aria-pressed',String(item===button)));}));</script></body></html>"""
+    return HTMLResponse(page)
+
+
+@api_app.get("/preview-content/{token}", response_class=HTMLResponse)
+async def serve_edit_preview_content(token: str):
+    draft = get_active_edit_preview(token)
     return HTMLResponse(draft["html"])
 
 
