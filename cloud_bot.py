@@ -4,6 +4,7 @@ import uuid
 import time
 import asyncio
 import json
+from urllib.parse import urlparse
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
@@ -449,10 +450,22 @@ def render_interactive_webapp(data: dict) -> str:
         "custom": ["photo-1497366811353-6870744d04b2", "photo-1497366216548-37526070297c", "photo-1524758631624-e2822e304c36"],
     }
     selected_photos = photo_ids.get(app_type, photo_ids["custom"])
-    image_urls = [
+    default_image_urls = [
         "https://images.unsplash.com/" + photo_id + "?auto=format&fit=crop&w=1200&q=85"
         for photo_id in selected_photos
     ]
+    custom_images = data.get("images")
+    image_urls = []
+    if isinstance(custom_images, list):
+        for image_url in custom_images[:3]:
+            try:
+                parsed_image = urlparse(str(image_url).strip())
+                if parsed_image.scheme == "https" and parsed_image.hostname and not parsed_image.username and not parsed_image.password:
+                    image_urls.append(str(image_url).strip()[:1000])
+            except Exception:
+                continue
+    if not image_urls:
+        image_urls = default_image_urls
     config = json.dumps({"type": app_type, "title": title, "items": items, "images": image_urls}, ensure_ascii=False).replace("<", "\\u003c").replace("</", "<\\/")
     cta = {"store":"Add to bag","booking":"Book now","restaurant":"Order enquiry","real_estate":"Request viewing","education":"Enquire now","events":"Reserve interest","fitness":"Choose plan","crypto":"View asset","portfolio":"Learn more","blog":"Read more","saas":"Explore feature","agency":"Request service"}.get(app_type,"Learn more")
     return f"""<!doctype html>
@@ -846,6 +859,12 @@ async def tg_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
         items = [x.strip()[:180] for x in value.split(',') if x.strip()]
         if not items or len(items) > 60:
             await update.message.reply_text('Please provide between 1 and 60 listing names separated by commas.'); return
+    elif field == 'images':
+        images = [x.strip() for x in value.splitlines() if x.strip()]
+        if len(images) == 1 and ',' in images[0]:
+            images = [x.strip() for x in images[0].split(',') if x.strip()]
+        if not images or len(images) > 3 or any(len(x) > 1000 or urlparse(x).scheme != 'https' or not urlparse(x).hostname or urlparse(x).username or urlparse(x).password for x in images):
+            await update.message.reply_text('Send 1 to 3 public HTTPS image links. Put each link on a new line (or separate them with commas).'); return
     elif field in ('headline', 'eyebrow', 'section_title', 'section_subtitle') and value and len(value) <= {'headline':180, 'eyebrow':100, 'section_title':100, 'section_subtitle':240}[field]: pass
     elif field == 'color' and re.fullmatch(r'#[0-9a-fA-F]{6}', value): pass
     else:
@@ -868,6 +887,7 @@ async def tg_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif field == 'desc': data['desc'] = value
     elif field in ('headline', 'eyebrow', 'section_title', 'section_subtitle'): data[field] = value
     elif field == 'items': data['items'] = items
+    elif field == 'images': data['images'] = images
     elif field == 'color': data['theme_hex'] = value; data['theme'] = 'custom'
     html_code = render_interactive_webapp(data)
     token = uuid.uuid4().hex
@@ -929,17 +949,17 @@ async def tg_edit_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not project:
             await query.edit_message_text('Saved Mini-App not found. Send /edit to refresh the list.'); return
         context.user_data['pending_site_edit'] = {'site_id': site_id, 'title': project.get('title', 'Untitled')}
-        keyboard = [[InlineKeyboardButton('Website name', callback_data='editf:title'), InlineKeyboardButton('Description', callback_data='editf:desc')], [InlineKeyboardButton('Hero headline', callback_data='editf:headline'), InlineKeyboardButton('Top label', callback_data='editf:eyebrow')], [InlineKeyboardButton('Section heading', callback_data='editf:section_title'), InlineKeyboardButton('Section subtitle', callback_data='editf:section_subtitle')], [InlineKeyboardButton('Listings', callback_data='editf:items'), InlineKeyboardButton('Theme colour', callback_data='editf:color')]]
+        keyboard = [[InlineKeyboardButton('Website name', callback_data='editf:title'), InlineKeyboardButton('Description', callback_data='editf:desc')], [InlineKeyboardButton('Hero headline', callback_data='editf:headline'), InlineKeyboardButton('Top label', callback_data='editf:eyebrow')], [InlineKeyboardButton('Section heading', callback_data='editf:section_title'), InlineKeyboardButton('Section subtitle', callback_data='editf:section_subtitle')], [InlineKeyboardButton('Listings', callback_data='editf:items'), InlineKeyboardButton('Photos / images', callback_data='editf:images')], [InlineKeyboardButton('Theme colour', callback_data='editf:color')]]
         await query.edit_message_text(f"What would you like to update in {project.get('title', 'Untitled')}?", reply_markup=InlineKeyboardMarkup(keyboard)); return
     if len(parts) == 2 and parts[0] == 'editf':
         pending = context.user_data.get('pending_site_edit')
         if not pending:
             await query.edit_message_text('Please start again with /edit.'); return
         field = parts[1]
-        if field not in ('title', 'desc', 'items', 'color'):
+        if field not in ('title', 'desc', 'items', 'color', 'headline', 'eyebrow', 'section_title', 'section_subtitle', 'images'):
             await query.edit_message_text('Invalid edit option.'); return
         pending['field'] = field
-        prompts = {'title':'Send the new website name (max 100 characters).', 'desc':'Send the new description (max 500 characters).', 'headline':'Send the new hero headline (max 180 characters).', 'eyebrow':'Send the new small top label (max 100 characters).', 'section_title':'Send the new section heading (max 100 characters).', 'section_subtitle':'Send the new section subtitle (max 240 characters).', 'items':'Send the complete listing names, separated by commas (1–60 items).', 'color':'Send a HEX colour, for example #16A34A.'}
+        prompts = {'title':'Send the new website name (max 100 characters).', 'desc':'Send the new description (max 500 characters).', 'headline':'Send the new hero headline (max 180 characters).', 'eyebrow':'Send the new small top label (max 100 characters).', 'section_title':'Send the new section heading (max 100 characters).', 'section_subtitle':'Send the new section subtitle (max 240 characters).', 'items':'Send the complete listing names, separated by commas (1–60 items).', 'images':'Send 1 to 3 public HTTPS image links. Put each link on a new line (or separate them with commas). These will replace the current website photos.', 'color':'Send a HEX colour, for example #16A34A.'}
         await query.edit_message_text(prompts[field] + '\n\nSend /cancel to stop.')
 
 async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
