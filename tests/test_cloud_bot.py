@@ -389,6 +389,28 @@ class WebsiteRequestEndpointTests(unittest.IsolatedAsyncioTestCase):
                     await cloud_bot.serve_generated_app(site_id)
                 self.assertEqual(raised.exception.status_code, 404)
 
+    async def test_multi_page_renderer_adds_distinct_page_routes(self):
+        source = '<html><head><style>body{margin:0}</style></head><body><header><nav><a class="brand" href="#home">Demo</a><div class="navlinks"><a href="#home">Home</a></div></nav></header><main id="home"><section id="offerings">Services</section><section id="about">About</section></main><footer id="contact">Contact</footer></body></html>'
+        rendered = cloud_bot.render_site_page(source, "app_demo123", "services")
+        self.assertIn('data-current-page="services"', rendered)
+        self.assertIn('href="/apps/app_demo123/home">Home</a>', rendered)
+        self.assertIn('href="/apps/app_demo123/services">Services</a>', rendered)
+        self.assertIn('href="/apps/app_demo123/about">About</a>', rendered)
+        self.assertIn('href="/apps/app_demo123/contact">Contact</a>', rendered)
+        self.assertIn('body[data-current-page="services"] #offerings', rendered)
+
+    async def test_multi_page_route_returns_requested_page(self):
+        html = '<html><head><style></style></head><body><div class="navlinks"></div><main id="home"><section id="offerings">Services</section><section id="about">About</section></main><footer id="contact">Contact</footer></body></html>'
+        with patch.object(cloud_bot, "get_generated_site_html", return_value=html):
+            response = await cloud_bot.serve_generated_app_page("app_demo123", "about")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('data-current-page="about"', response.body.decode("utf-8"))
+
+    async def test_multi_page_route_rejects_unknown_page(self):
+        with self.assertRaises(cloud_bot.HTTPException) as raised:
+            await cloud_bot.serve_generated_app_page("app_demo123", "admin")
+        self.assertEqual(raised.exception.status_code, 404)
+
 
 
 class StorageReliabilityTests(unittest.TestCase):
