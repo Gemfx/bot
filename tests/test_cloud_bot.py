@@ -150,6 +150,58 @@ class MiniAppInputHardeningTests(unittest.TestCase):
             self.assertEqual(os.listdir(folder), ["app_atomic.html"])
 
 
+class PreviewSaveConcurrencyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rapid_duplicate_save_callbacks_only_start_one_write(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+
+        entered_answer = asyncio.Event()
+        release_answer = asyncio.Event()
+        project = {
+            "site_id": "app_race123", "user_id": 12345, "title": "Before",
+            "type": "store", "updated_at": 10,
+        }
+        draft = {
+            "html": "<html>new</html>",
+            "data": {"title": "After", "type": "store"},
+            "site_id": "app_race123", "user_id": 12345,
+            "base_updated_at": 10, "saving": False,
+            "expires_at": 9999999999,
+        }
+        cloud_bot.EDIT_PREVIEW_DRAFTS["race-token"] = draft
+
+        class FakeQuery:
+            data = "editpreview:save:race-token"
+            from_user = type("User", (), {"id": 12345})()
+            def __init__(self, block=False):
+                self.block = block
+                self.answer = AsyncMock(side_effect=self._answer)
+                self.edit_message_text = AsyncMock()
+            async def _answer(self, *args, **kwargs):
+                if self.block:
+                    entered_answer.set()
+                    await release_answer.wait()
+
+        first_query = FakeQuery(block=True)
+        second_query = FakeQuery()
+        first_update = type("Update", (), {"callback_query": first_query})()
+        second_update = type("Update", (), {"callback_query": second_query})()
+        with patch.object(cloud_bot, "is_telegram_owner", return_value=True), \
+             patch.object(cloud_bot, "load_saved_projects", return_value=[project]), \
+             patch.object(cloud_bot, "upload_site_to_supabase") as upload, \
+             patch.object(cloud_bot, "write_site_file_atomic"), \
+             patch.object(cloud_bot, "save_saved_projects"):
+            first_task = asyncio.create_task(cloud_bot.tg_edit_preview_callback(first_update, None))
+            await entered_answer.wait()
+            self.assertTrue(draft["saving"])
+            await cloud_bot.tg_edit_preview_callback(second_update, None)
+            self.assertIn("already being saved", second_query.answer.call_args.args[0])
+            release_answer.set()
+            await first_task
+        upload.assert_called_once_with("app_race123", "<html>new</html>")
+        self.assertNotIn("race-token", cloud_bot.EDIT_PREVIEW_DRAFTS)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 
