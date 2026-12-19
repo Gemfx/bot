@@ -195,12 +195,10 @@ class StorageReliabilityTests(unittest.TestCase):
              patch.object(cloud_bot, "SUPABASE_SERVICE_ROLE_KEY", "test-key"), \
              patch.object(cloud_bot, "requests") as requests_module, \
              patch.object(cloud_bot.time, "sleep"):
-            requests_module.utils.quote = cloud_bot.requests.utils.quote
-            requests_module.RequestException = requests.RequestException
-            requests_module.request.side_effect = [requests.ConnectionError("temporary"), response]
+            request_mock.side_effect = [requests.ConnectionError("temporary"), response]
             result = cloud_bot.supabase_storage_request("GET", "sites/app_test.html")
         self.assertIs(result, response)
-        self.assertEqual(requests_module.request.call_count, 2)
+        self.assertEqual(request_mock.call_count, 2)
 
     def test_client_storage_error_is_not_retried(self):
         import requests
@@ -214,12 +212,10 @@ class StorageReliabilityTests(unittest.TestCase):
              patch.object(cloud_bot, "SUPABASE_SERVICE_ROLE_KEY", "test-key"), \
              patch.object(cloud_bot, "requests") as requests_module, \
              patch.object(cloud_bot.time, "sleep"):
-            requests_module.utils.quote = cloud_bot.requests.utils.quote
-            requests_module.RequestException = requests.RequestException
-            requests_module.request.return_value = response
+            request_mock.return_value = response
             with self.assertRaises(requests.HTTPError):
                 cloud_bot.supabase_storage_request("GET", "sites/app_test.html")
-        self.assertEqual(requests_module.request.call_count, 1)
+        self.assertEqual(request_mock.call_count, 1)
 
 
 class DashboardAccessTests(unittest.IsolatedAsyncioTestCase):
