@@ -187,6 +187,9 @@ async def lifespan(app: FastAPI):
         )
 
         tg_app_global.add_handler(build_conv)
+        # Fallback for service-selection taps if Telegram delivers a callback after
+        # the ConversationHandler state has drifted or been reset.
+        tg_app_global.add_handler(CallbackQueryHandler(build_item_callback, pattern=r"^bi:toggle:"))
         tg_app_global.add_handler(MessageHandler(filters.StatusUpdate.WEB_APP_DATA, handle_webapp_order))
         tg_app_global.add_handler(CommandHandler(["help", "HELP"], tg_help))
         tg_app_global.add_handler(CommandHandler(["crypto", "CRYPTO"], tg_crypto))
