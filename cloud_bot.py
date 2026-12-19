@@ -501,23 +501,7 @@ async def submit_site_request(payload: dict, request: Request):
     now = time.time()
     client_ip = request.client.host if request.client else "unknown"
     idempotency_key = request.headers.get("idempotency-key", "").strip()
-    if idempotency_key:
-        if not re.fullmatch(r"[A-Za-z0-9_-]{16,100}", idempotency_key):
-            raise HTTPException(status_code=400, detail="Invalid request reference.")
-        for key, entry in list(SITE_REQUEST_IDEMPOTENCY.items()):
-            if entry["expires_at"] <= now:
-                SITE_REQUEST_IDEMPOTENCY.pop(key, None)
-        request_key = f"{client_ip}:{idempotency_key}"
-        existing = SITE_REQUEST_IDEMPOTENCY.get(request_key)
-        if existing:
-            if existing["status"] == "sent":
-                return {"ok": True, "duplicate": True}
-            raise HTTPException(status_code=409, detail="This request is already being processed.")
-        if len(SITE_REQUEST_IDEMPOTENCY) >= 10000:
-            raise HTTPException(status_code=503, detail="Request service is temporarily busy.")
-        SITE_REQUEST_IDEMPOTENCY[request_key] = {"status": "sending", "expires_at": now + 600}
-    else:
-        request_key = None
+    request_key = f"{client_ip}:{idempotency_key}" if idempotency_key else None
     # Expire old entries without clearing active limits for every other client.
     for ip, stamps in list(SITE_REQUEST_RATE_LIMIT.items()):
         active = [stamp for stamp in stamps if now - stamp < 600]
@@ -531,6 +515,21 @@ async def submit_site_request(payload: dict, request: Request):
     if len(recent) >= 5:
         raise HTTPException(status_code=429, detail="Too many requests. Please try again later.")
     SITE_REQUEST_RATE_LIMIT[client_ip] = recent + [now]
+
+    if idempotency_key:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{16,100}", idempotency_key):
+            raise HTTPException(status_code=400, detail="Invalid request reference.")
+        for key, entry in list(SITE_REQUEST_IDEMPOTENCY.items()):
+            if entry["expires_at"] <= now:
+                SITE_REQUEST_IDEMPOTENCY.pop(key, None)
+        existing = SITE_REQUEST_IDEMPOTENCY.get(request_key)
+        if existing:
+            if existing["status"] == "sent":
+                return {"ok": True, "duplicate": True}
+            raise HTTPException(status_code=409, detail="This request is already being processed.")
+        if len(SITE_REQUEST_IDEMPOTENCY) >= 10000:
+            raise HTTPException(status_code=503, detail="Request service is temporarily busy.")
+        SITE_REQUEST_IDEMPOTENCY[request_key] = {"status": "sending", "expires_at": now + 600}
 
     lines = [
         "📩 NEW WEBSITE REQUEST",
