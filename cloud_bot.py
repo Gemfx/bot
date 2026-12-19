@@ -473,6 +473,30 @@ async def submit_site_request(payload: dict, request: Request):
 
 
 
+
+ALLOWED_MINIAPP_TYPES = frozenset({
+    "store", "booking", "crypto", "portfolio", "agency", "restaurant",
+    "real_estate", "education", "events", "saas", "fitness", "blog", "custom",
+})
+
+
+def write_site_file_atomic(site_id: str, html_code: str) -> str:
+    """Atomically replace a local Mini-App file after validating its identifier."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", str(site_id)):
+        raise ValueError("Invalid Mini-App site ID.")
+    file_path = os.path.join(GENERATED_SITES_DIR, f"{site_id}.html")
+    temp_path = f"{file_path}.{uuid.uuid4().hex}.tmp"
+    try:
+        with open(temp_path, "w", encoding="utf-8") as handle:
+            handle.write(html_code)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, file_path)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+    return file_path
+
 def render_storefront(data: dict) -> str:
     return render_interactive_webapp(data)
 
@@ -481,15 +505,26 @@ def render_interactive_webapp(data: dict) -> str:
     """Render a polished, responsive Mini-App with working Telegram actions."""
     import html as html_lib
 
-    app_type = str(data.get("type", "store"))
-    title = str(data.get("title", "My Website"))[:100]
-    desc = str(data.get("desc", "A better experience starts here."))[:500]
+    if not isinstance(data, dict):
+        data = {}
+    requested_type = data.get("type", "store")
+    app_type = requested_type if isinstance(requested_type, str) and requested_type in ALLOWED_MINIAPP_TYPES else "custom"
+
+    def safe_text(value, default="", maximum=500):
+        if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+            value = default
+        return str(value).replace("\\x00", "")[:maximum]
+
+    title = safe_text(data.get("title"), "My Website", 100).strip() or "My Website"
+    desc = safe_text(data.get("desc"), "A better experience starts here.", 500)
     raw_items = data.get("items", [])
     if isinstance(raw_items, str):
         raw_items = [x.strip() for x in raw_items.split(",") if x.strip()]
     if not isinstance(raw_items, list):
         raw_items = []
     theme = data.get("theme", "emerald")
+    if not isinstance(theme, str) or theme not in THEME_PALETTES:
+        theme = "emerald"
     palette = THEME_PALETTES.get(theme, THEME_PALETTES["emerald"])
     accent = str(data.get("theme_hex") or palette["hex"])
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", accent):
@@ -511,14 +546,14 @@ def render_interactive_webapp(data: dict) -> str:
         "custom": ("MADE AROUND YOUR IDEA", "A digital experience built for you.", "Explore", str(data.get("custom_type", "Your idea"))[:120]),
     }
     eyebrow, headline, section_title, section_subtitle = labels.get(app_type, labels["custom"])
-    eyebrow = str(data.get("eyebrow") or eyebrow)[:100]
-    headline = str(data.get("headline") or headline)[:180]
-    section_title = str(data.get("section_title") or section_title)[:100]
-    section_subtitle = str(data.get("section_subtitle") or section_subtitle)[:240]
-    primary_cta = str(data.get("primary_cta") or "Explore now")[:40]
-    secondary_cta = str(data.get("secondary_cta") or "Discover more")[:40]
-    about_title = str(data.get("about_title") or title)[:100]
-    about_text = str(data.get("about_text") or (desc + " This space is designed to make discovering what we offer simple, clear and enjoyable. Reach out whenever you're ready to take the next step."))[:700]
+    eyebrow = safe_text(data.get("eyebrow") or eyebrow, eyebrow, 100)
+    headline = safe_text(data.get("headline") or headline, headline, 180)
+    section_title = safe_text(data.get("section_title") or section_title, section_title, 100)
+    section_subtitle = safe_text(data.get("section_subtitle") or section_subtitle, section_subtitle, 240)
+    primary_cta = safe_text(data.get("primary_cta") or "Explore now", "Explore now", 40)
+    secondary_cta = safe_text(data.get("secondary_cta") or "Discover more", "Discover more", 40)
+    about_title = safe_text(data.get("about_title") or title, title, 100)
+    about_text = safe_text(data.get("about_text") or (desc + " This space is designed to make discovering what we offer simple, clear and enjoyable. Reach out whenever you're ready to take the next step."), desc, 700)
     safe_primary_cta = html_lib.escape(primary_cta)
     safe_secondary_cta = html_lib.escape(secondary_cta)
     safe_about_title = html_lib.escape(about_title)
@@ -532,12 +567,12 @@ def render_interactive_webapp(data: dict) -> str:
     items = []
     for item in raw_items[:60]:
         if isinstance(item, dict):
-            name = str(item.get("name", item.get("symbol", "Item")))[:100]
-            price = str(item.get("price", "Explore"))[:50]
-            symbol = str(item.get("symbol", ""))[:20]
-            asset_id = str(item.get("id", ""))[:100]
+            name = safe_text(item.get("name", item.get("symbol", "Item")), "Item", 100)
+            price = safe_text(item.get("price", "Explore"), "Explore", 50)
+            symbol = safe_text(item.get("symbol", ""), "", 20)
+            asset_id = safe_text(item.get("id", ""), "", 100)
         else:
-            raw = str(item)[:180]
+            raw = safe_text(item, "Item", 180)
             if " - " in raw:
                 name, price = [part.strip() for part in raw.split(" - ", 1)]
             elif ":" in raw:
@@ -545,7 +580,8 @@ def render_interactive_webapp(data: dict) -> str:
             else:
                 name, price = raw, ("View details" if app_type != "store" else "Price on request")
             symbol, asset_id = "", ""
-        items.append({"name": name[:100], "price": price[:50], "symbol": symbol, "id": asset_id})
+        if name.strip():
+            items.append({"name": safe_text(name, "Item", 100), "price": safe_text(price, "Explore", 50), "symbol": symbol, "id": asset_id})
     if not items:
         fallback = {
             "store": ["Featured collection", "Everyday essentials", "New arrivals"],
@@ -578,11 +614,17 @@ def render_interactive_webapp(data: dict) -> str:
     image_urls = []
     if isinstance(custom_images, list):
         for image_url in custom_images[:3]:
+            if not isinstance(image_url, str) or len(image_url) > 1000:
+                continue
             try:
-                parsed_image = urlparse(str(image_url).strip())
-                if parsed_image.scheme == "https" and parsed_image.hostname and not parsed_image.username and not parsed_image.password:
-                    image_urls.append(str(image_url).strip()[:1000])
-            except Exception:
+                candidate = image_url.strip()
+                parsed_image = urlparse(candidate)
+                if (parsed_image.scheme == "https" and parsed_image.hostname
+                        and not parsed_image.username and not parsed_image.password
+                        and not any(ord(char) < 32 for char in candidate)):
+                    parsed_image.port  # Force validation of malformed ports.
+                    image_urls.append(candidate)
+            except (TypeError, ValueError):
                 continue
     if not image_urls:
         image_urls = default_image_urls
@@ -1011,7 +1053,7 @@ async def tg_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif field == 'color': data['theme_hex'] = value; data['theme'] = 'custom'
     html_code = render_interactive_webapp(data)
     token = uuid.uuid4().hex
-    EDIT_PREVIEW_DRAFTS[token] = {'html': html_code, 'data': data, 'site_id': site_id, 'user_id': int(user_id), 'expires_at': time.time() + 900}
+    EDIT_PREVIEW_DRAFTS[token] = {'html': html_code, 'data': data, 'site_id': site_id, 'user_id': int(user_id), 'base_updated_at': project.get('updated_at'), 'saving': False, 'expires_at': time.time() + 900}
     base_url = os.getenv('RENDER_EXTERNAL_URL', 'https://your-app-name.onrender.com').rstrip('/')
     preview_url = f'{base_url}/preview/{token}'
     keyboard = [[InlineKeyboardButton('👀 Open preview', url=preview_url)], [InlineKeyboardButton('✅ Save changes', callback_data=f'editpreview:save:{token}')], [InlineKeyboardButton('Discard changes', callback_data=f'editpreview:discard:{token}')]]
@@ -1031,17 +1073,24 @@ async def tg_edit_preview_callback(update: Update, context: ContextTypes.DEFAULT
         EDIT_PREVIEW_DRAFTS.pop(token, None); await query.answer('Preview expired. Please create a new one.', show_alert=True); return
     if str(draft.get('user_id')) != str(user_id):
         await query.answer('Not authorized.', show_alert=True); return
+    if draft.get('saving'):
+        await query.answer('This preview is already being saved.', show_alert=True); return
     if parts[1] == 'discard':
         EDIT_PREVIEW_DRAFTS.pop(token, None); await query.answer('Changes discarded.')
         await query.edit_message_text('Preview discarded. Your saved website was not changed.'); return
     await query.answer('Saving your changes...')
     project_list = load_saved_projects()
     project = next((p for p in project_list if str(p.get('user_id')) == str(user_id) and p.get('site_id') == draft['site_id']), None)
+    if project and project.get('updated_at') != draft.get('base_updated_at'):
+        EDIT_PREVIEW_DRAFTS.pop(token, None)
+        await query.edit_message_text('This Mini-App changed after the preview was created. Nothing was overwritten. Please create a fresh preview.')
+        return
     if not project:
         EDIT_PREVIEW_DRAFTS.pop(token, None); await query.edit_message_text('Saved Mini-App not found. Nothing was changed.'); return
+    draft['saving'] = True
     try:
         await asyncio.to_thread(upload_site_to_supabase, draft['site_id'], draft['html'])
-        with open(os.path.join(GENERATED_SITES_DIR, f"{draft['site_id']}.html"), 'w', encoding='utf-8') as handle: handle.write(draft['html'])
+        await asyncio.to_thread(write_site_file_atomic, draft['site_id'], draft['html'])
         project['title'] = str(draft['data'].get('title', 'Untitled'))[:100]; project['type'] = str(draft['data'].get('type', 'store'))[:30]
         project['build_data'] = draft['data']; project['updated_at'] = int(time.time())
         save_saved_projects(project_list)
@@ -1049,6 +1098,7 @@ async def tg_edit_preview_callback(update: Update, context: ContextTypes.DEFAULT
         live_url = os.getenv('RENDER_EXTERNAL_URL', 'https://your-app-name.onrender.com').rstrip('/') + f"/apps/{draft['site_id']}"
         await query.edit_message_text(f"Changes saved successfully. Your existing website URL is unchanged:\n{live_url}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('Open updated Mini-App', web_app={'url': live_url})], [InlineKeyboardButton('Open in browser', url=live_url)]]))
     except Exception as exc:
+        draft['saving'] = False
         print(f"[!] Mini-App preview save failed for {draft['site_id']}: {exc}")
         await query.edit_message_text('Could not save the changes. Your previous saved website has been kept. You can try saving again from this preview.')
 
@@ -1231,7 +1281,10 @@ async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return STEP_TYPE
 
 async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chosen = update.message.text.strip()
+    chosen = (update.message.text or "").strip()
+    if not chosen or len(chosen) > 80:
+        await update.message.reply_text("Please enter a website category or idea using no more than 80 characters.")
+        return STEP_TYPE
     if context.user_data.get("awaiting_custom_type"):
         context.user_data["build_data"]["type"] = "custom"
         context.user_data["build_data"]["custom_type"] = chosen[:80]
@@ -1533,9 +1586,12 @@ def theme_keyboard():
     return ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=True)
 
 async def build_step_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chosen_title = update.message.text.strip()
+    chosen_title = (update.message.text or "").strip()
     if chosen_title == "✍️ Enter my own name":
         await update.message.reply_text("Type the name you want displayed on your Mini-App:", reply_markup=ReplyKeyboardRemove())
+        return STEP_TITLE
+    if not chosen_title or len(chosen_title) > 100:
+        await update.message.reply_text("Please enter a website name between 1 and 100 characters.")
         return STEP_TITLE
     context.user_data["build_data"]["title"] = chosen_title
     app_type = context.user_data["build_data"].get("type", "store")
@@ -1549,10 +1605,13 @@ async def build_step_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return STEP_DESC
 
 async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chosen = update.message.text.strip()
+    chosen = (update.message.text or "").strip()
     if chosen == "✍️ Write my own description":
         context.user_data["awaiting_custom_desc"] = True
         await update.message.reply_text("Type your own description or tagline:", reply_markup=ReplyKeyboardRemove())
+        return STEP_DESC
+    if not chosen or len(chosen) > 500:
+        await update.message.reply_text("Please enter a description between 1 and 500 characters.")
         return STEP_DESC
     context.user_data["build_data"]["desc"] = chosen
     context.user_data["awaiting_custom_desc"] = False
@@ -1689,7 +1748,10 @@ async def crypto_coin_callback(update: Update, context: ContextTypes.DEFAULT_TYP
 
 
 async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chosen = update.message.text.strip()
+    chosen = (update.message.text or "").strip()
+    if not chosen or len(chosen) > 10000:
+        await update.message.reply_text("Please enter a valid selection using no more than 10,000 characters.")
+        return STEP_ITEMS
 
     if context.user_data.get("awaiting_custom_coin"):
         additions = []
@@ -1698,14 +1760,22 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 name, symbol = [part.strip() for part in value.split(" - ", 1)]
             else:
                 name, symbol = value, value.upper()
-            additions.append({"id": symbol.lower(), "name": name, "symbol": symbol.upper()})
-        context.user_data.setdefault("build_data", {}).setdefault("items", []).extend(additions)
+            if name and symbol and len(name) <= 100 and len(symbol) <= 20:
+                additions.append({"id": symbol.lower(), "name": name, "symbol": symbol.upper()})
+        current = context.user_data.setdefault("build_data", {}).setdefault("items", [])
+        if len(current) + len(additions) > 60:
+            await update.message.reply_text("A Mini-App can contain up to 60 listings. Remove some entries and try again.")
+            return STEP_ITEMS
+        current.extend(additions)
         context.user_data["awaiting_custom_coin"] = False
         await update.message.reply_text("🎨 Choose a colour or enter your own HEX colour:", reply_markup=theme_keyboard())
         return STEP_THEME
 
     if context.user_data.get("awaiting_custom_item"):
         values = [value.strip() for value in chosen.split(",") if value.strip()]
+        if any(len(value) > 180 for value in values) or len(values) + len(context.user_data.get("item_selected", [])) > 60:
+            await update.message.reply_text("Each listing must be 180 characters or fewer, with no more than 60 listings in total.")
+            return STEP_ITEMS
         selected = context.user_data.setdefault("item_selected", [])
         for value in values:
             if value not in selected:
@@ -1766,6 +1836,9 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     values = [value.strip() for value in chosen.split(",") if value.strip()]
     selected = context.user_data.setdefault("item_selected", [])
+    if any(len(value) > 180 for value in values) or len(set(selected).union(values)) > 60:
+        await update.message.reply_text("Each listing must be 180 characters or fewer, with no more than 60 listings in total.")
+        return STEP_ITEMS
     for value in values:
         if value not in selected:
             selected.append(value)
@@ -1777,7 +1850,7 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chosen = update.message.text.strip()
+    chosen = (update.message.text or "").strip()
     if chosen == "🌈 Choose my own HEX colour":
         context.user_data["awaiting_custom_hex"] = True
         await update.message.reply_text("Enter a HEX colour such as #FF6B6B or #123ABC:", reply_markup=ReplyKeyboardRemove())
@@ -1806,11 +1879,9 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
         site_id = f"app_{uuid.uuid4().hex[:8]}"
         file_path = os.path.join(GENERATED_SITES_DIR, f"{site_id}.html")
 
-        with open(file_path, "w", encoding="utf-8") as f:
-            f.write(html_code)
-
-        # Upload before announcing success so every newly generated site is backed up.
+        # Back up first, then atomically publish the local cache copy.
         await asyncio.to_thread(upload_site_to_supabase, site_id, html_code)
+        await asyncio.to_thread(write_site_file_atomic, site_id, html_code)
 
         user_id = update.effective_user.id
         USER_WEB_PROJECTS.setdefault(user_id, []).append({"site_id": site_id, "title": build_data.get("title", "Untitled"), "type": build_data.get("type", "store")})
