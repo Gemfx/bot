@@ -776,7 +776,8 @@ async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 def theme_keyboard():
     names = list(THEME_PALETTES)
-    keyboard = []    for index in range(0, len(names), 2):
+    keyboard = []
+    for index in range(0, len(names), 2):
         keyboard.append([f"🎨 {THEME_PALETTES[name]['label']}" for name in names[index:index + 2]])
     keyboard.append(["🌈 Choose my own HEX colour"])
     return ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=True)
