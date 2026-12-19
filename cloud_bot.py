@@ -496,7 +496,8 @@ async def handle_webapp_order(update: Update, context: ContextTypes.DEFAULT_TYPE
     if not message or not message.web_app_data:
         return
     try:
-        payload = json.loads(message.web_app_data.data)        request_type = str(payload.get("type", "contact_request"))[:50]
+        payload = json.loads(message.web_app_data.data)
+        request_type = str(payload.get("type", "contact_request"))[:50]
         customer = payload.get("customer") if isinstance(payload.get("customer"), dict) else {}
         lines = [
             "📩 NEW WEBSITE REQUEST",
