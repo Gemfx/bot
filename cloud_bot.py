@@ -190,7 +190,7 @@ SITE_REQUEST_RATE_LIMIT = {}
 COINGECKO_COIN_CATALOGUE = []
 COINGECKO_CATALOGUE_FETCHED_AT = 0
 
-STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME = range(5)
+STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME, STEP_STYLE = range(6)
 
 DYNAMIC_CONFIG = {
     "polling_interval": 900,
@@ -240,6 +240,7 @@ async def lifespan(app: FastAPI):
                 STEP_DESC:  [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_desc)],
                 STEP_ITEMS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
                 STEP_THEME: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_theme)],
+                STEP_STYLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_style)],
             },
             fallbacks=[CommandHandler(["cancel", "CANCEL"], build_cancel)],
         )
@@ -509,6 +510,11 @@ def render_interactive_webapp(data: dict) -> str:
         data = {}
     requested_type = data.get("type", "store")
     app_type = requested_type if isinstance(requested_type, str) and requested_type in ALLOWED_MINIAPP_TYPES else "custom"
+    allowed_design_styles = {"minimalist", "luxury", "modern", "corporate", "creative", "futuristic", "elegant"}
+    design_style = data.get("design_style", "modern")
+    if not isinstance(design_style, str) or design_style not in allowed_design_styles:
+        design_style = "modern"
+    animations_enabled = data.get("animations", True) is not False
 
     def safe_text(value, default="", maximum=500):
         if not isinstance(value, (str, int, float)) or isinstance(value, bool):
@@ -629,10 +635,12 @@ def render_interactive_webapp(data: dict) -> str:
     if not image_urls:
         image_urls = default_image_urls
     config = json.dumps({"type": app_type, "title": title, "items": items, "images": image_urls}, ensure_ascii=False).replace("<", "\\u003c").replace("</", "<\\/")
+    seo_description = html_lib.escape(desc[:300])
+    seo_schema = json.dumps({"@context": "https://schema.org", "@type": "WebSite", "name": title, "description": desc[:300]}, ensure_ascii=False).replace("<", "\\u003c")
     cta = {"store":"Add to bag","booking":"Book now","restaurant":"Order enquiry","real_estate":"Request viewing","education":"Enquire now","events":"Reserve interest","fitness":"Choose plan","crypto":"View asset","portfolio":"Learn more","blog":"Read more","saas":"Explore feature","agency":"Request service"}.get(app_type,"Learn more")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="{accent}"><title>{safe_title}</title>
+<meta name="theme-color" content="{accent}"><meta name="description" content="{seo_description}"><meta property="og:type" content="website"><meta property="og:title" content="{safe_title}"><meta property="og:description" content="{seo_description}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{safe_title}"><meta name="twitter:description" content="{seo_description}"><title>{safe_title}</title><script type="application/ld+json">{seo_schema}</script>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{{--accent:{accent};--ink:#17201d;--muted:#69736e;--paper:#f6f7f4;--surface:#fff;--line:#e6eae6}}
@@ -795,9 +803,54 @@ body[data-site-type="custom"] .card:nth-child(even){{transform:translateY(12px)}
  body[data-site-type="education"] .grid,body[data-site-type="saas"] .grid,body[data-site-type="fitness"] .grid,body[data-site-type="agency"] .grid,body[data-site-type="crypto"] .grid,body[data-site-type="store"] .grid{{grid-template-columns:1fr}}
 }}
 
-</style></head><body data-site-type="{app_type}">
+
+/* Optional design-system presets and visitor appearance controls. */
+body[data-design-style="minimalist"]{--paper:#ffffff;--surface:#ffffff;--line:#ececec;--ink:#171717}
+body[data-design-style="minimalist"] .hero{padding-top:96px}
+body[data-design-style="minimalist"] .hero-art{border-radius:8px;box-shadow:none}
+body[data-design-style="minimalist"] .card{border-radius:8px;box-shadow:none}
+body[data-design-style="luxury"]{--paper:#f4efe5;--ink:#282116;--muted:#74664f}
+body[data-design-style="luxury"] .announcement{background:#211b12;letter-spacing:2.5px}
+body[data-design-style="luxury"] h1,body[data-design-style="luxury"] h2{font-family:Georgia,serif;font-weight:500;letter-spacing:-1.4px}
+body[data-design-style="luxury"] .hero-art,body[data-design-style="luxury"] .card{border-radius:4px}
+body[data-design-style="corporate"]{--paper:#f3f6fa;--ink:#172b45;--muted:#607086}
+body[data-design-style="corporate"] .announcement{background:#142b49}
+body[data-design-style="corporate"] .primary,body[data-design-style="corporate"] .nav-cta{border-radius:8px}
+body[data-design-style="creative"]{--paper:#fff8f1;--ink:#28203a}
+body[data-design-style="creative"] .hero-art{transform:rotate(1deg);border-radius:34px 8px 34px 8px}
+body[data-design-style="creative"] .card{border-radius:24px 8px 24px 8px}
+body[data-design-style="futuristic"]{--paper:#101827;--ink:#e8f2ff;--muted:#9aacc4;--surface:#172337;--line:#2c405b}
+body[data-design-style="futuristic"] .announcement{background:#080f1b;color:#9ee8ff}
+body[data-design-style="futuristic"] header{background:#101827ed;border-color:#2c405b}
+body[data-design-style="futuristic"] .navlinks{color:#b7c7dc}
+body[data-design-style="futuristic"] .trust div,body[data-design-style="futuristic"] .card,body[data-design-style="futuristic"] .secondary{background:#172337;color:#e8f2ff;border-color:#2c405b}
+body[data-design-style="futuristic"] .about{background:#172337}
+body[data-design-style="futuristic"] footer{background:#080f1b}
+body[data-design-style="elegant"]{--paper:#f8f6f2;--ink:#302c29;--muted:#77716b}
+body[data-design-style="elegant"] h1,body[data-design-style="elegant"] h2{font-family:Georgia,serif;font-weight:500;letter-spacing:-1.5px}
+body[data-design-style="elegant"] .hero-art,body[data-design-style="elegant"] .card{border-radius:20px}
+body[data-design-style="modern"] .hero-art{border-radius:28px}
+body[data-theme="dark"]{--paper:#10151d;--surface:#19212c;--ink:#edf2f8;--muted:#aab6c5;--line:#2b3645}
+body[data-theme="dark"] .announcement{background:#080c12;color:#dbe7f4}
+body[data-theme="dark"] header{background:#10151ded;border-color:var(--line)}
+body[data-theme="dark"] .navlinks{color:#c0cada}
+body[data-theme="dark"] .trust div,body[data-theme="dark"] .card,body[data-theme="dark"] .secondary,body[data-theme="dark"] .listing-search,body[data-theme="dark"] .listing-sort{background:var(--surface);color:var(--ink);border-color:var(--line)}
+body[data-theme="dark"] .about{background:#19212c}
+body[data-theme="dark"] footer{background:#080c12}
+body[data-theme="dark"] .hero-art-label{color:#17201d}
+body[data-theme="dark"] .listing-count,body[data-theme="dark"] .empty-results{color:var(--muted)}
+.theme-toggle{border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:10px 13px;border-radius:999px;font-size:11px;font-weight:800}
+.nav-tools{display:flex;align-items:center;gap:9px}
+body[data-animations="on"] .card{animation:siteFadeUp .55s both;animation-delay:calc(var(--card-index,0)*35ms)}
+body[data-animations="on"] .primary,body[data-animations="on"] .nav-cta,body[data-animations="on"] .item-btn{transition:transform .2s ease,box-shadow .2s ease}
+body[data-animations="on"] .primary:hover,body[data-animations="on"] .nav-cta:hover,body[data-animations="on"] .item-btn:hover{transform:translateY(-2px)}
+@keyframes siteFadeUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+@media(max-width:640px){.nav-tools{gap:6px}.theme-toggle{padding:9px 10px}.nav{gap:10px}.navlinks{gap:12px}}
+
+</style></head><body data-site-type="{app_type}" data-design-style="{design_style}" data-animations="{"on" if animations_enabled else "off"}">
 <div class="announcement">A considered experience, made around you</div>
-<header><nav class="nav"><a class="brand" href="#home"><span class="brand-mark"></span>{safe_title}</a><div class="navlinks"><a href="#home">Home</a><a href="#offerings">{safe_section}</a><a href="#about">About</a><a href="#contact">Contact</a></div><button class="nav-cta" id="navAction">{'View bag' if app_type == 'store' else 'Get started'}</button></nav></header>
+<header><nav class="nav"><a class="brand" href="#home"><span class="brand-mark"></span>{safe_title}</a><div class="navlinks"><a href="#home">Home</a><a href="#offerings">{safe_section}</a><a href="#about">About</a><a href="#contact">Contact</a></div><div class="nav-tools"><button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch colour theme">☾ Dark</button><button class="nav-cta" id="navAction">{'View bag' if app_type == 'store' else 'Get started'}</button></div></nav></header>
 <main id="home"><section class="hero"><div><div class="eyebrow">{safe_eyebrow}</div><h1>{safe_headline}</h1><p class="hero-copy">{safe_desc}</p><div class="hero-actions"><a class="primary" href="#offerings">{safe_primary_cta}</a><a class="secondary" href="#about">{safe_secondary_cta}</a></div></div><div class="hero-art"><img class="hero-photo" src="https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&amp;fit=crop&amp;w=1400&amp;q=85" alt="" fetchpriority="high" referrerpolicy="no-referrer"><div class="hero-art-label">{safe_title}<br><span style="font-size:12px;font-weight:600;letter-spacing:1px">THOUGHTFULLY MADE · READY FOR YOU</span></div></div></section>
 <section class="trust"><div>✦ Thoughtfully curated<span>Clear information and an easy experience.</span></div><div>◎ Made for people<span>Designed to work beautifully on mobile.</span></div><div>↗ Easy next steps<span>Send enquiries and requests directly.</span></div></section>
 <section class="section" id="offerings"><div class="section-head"><div><div class="eyebrow">DISCOVER</div><h2>{safe_section}</h2><p class="section-sub">{safe_subtitle}</p></div></div><div class="listing-tools"><div class="listing-controls"><input class="listing-search" id="itemSearch" type="search" placeholder="Search {safe_section.lower()}..." aria-label="Search listings" autocomplete="off"><select class="listing-sort" id="itemSort" aria-label="Sort listings"><option value="featured">Featured order</option><option value="az">Name: A to Z</option><option value="za">Name: Z to A</option></select></div><span class="listing-count" id="listingCount" aria-live="polite"></span></div><div class="grid" id="items"></div><div class="empty-results" id="emptyResults" role="status">No matching results. Try a different search.</div></section>
@@ -809,6 +862,8 @@ body[data-site-type="custom"] .card:nth-child(even){{transform:translateY(12px)}
 const APP = __APP_CONFIG__;
 const tg = window.Telegram && window.Telegram.WebApp;
 if (tg) {{ tg.ready(); tg.expand(); }}
+const themeToggle=$('themeToggle');
+if(themeToggle){{themeToggle.addEventListener('click',()=>{{const dark=document.body.dataset.theme!=='dark';document.body.dataset.theme=dark?'dark':'light';themeToggle.textContent=dark?'☀ Light':'☾ Dark';themeToggle.setAttribute('aria-label',dark?'Switch to light theme':'Switch to dark theme');}});}}
 const cart = [];
 const $ = id => document.getElementById(id);
 function toast(message) {{ $('toast').textContent=message; $('toast').classList.add('show'); setTimeout(()=>$('toast').classList.remove('show'),3000); }}
@@ -1851,8 +1906,26 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return STEP_ITEMS
 
 
+def design_style_keyboard():
+    labels = [
+        ("minimalist", "Minimalist"),
+        ("luxury", "Luxury"),
+        ("modern", "Modern"),
+        ("corporate", "Corporate"),
+        ("creative", "Creative"),
+        ("futuristic", "Futuristic"),
+        ("elegant", "Elegant"),
+    ]
+    keyboard = []
+    for index in range(0, len(labels), 2):
+        keyboard.append([f"✨ {label}" for _, label in labels[index:index + 2]])
+    keyboard.append(["Use default motion effects"])
+    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=True)
+
+
 async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chosen = (update.message.text or "").strip()
+    build_data = context.user_data.get("build_data", {})
     if chosen == "🌈 Choose my own HEX colour":
         context.user_data["awaiting_custom_hex"] = True
         await update.message.reply_text("Enter a HEX colour such as #FF6B6B or #123ABC:", reply_markup=ReplyKeyboardRemove())
@@ -1861,55 +1934,93 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", chosen):
             await update.message.reply_text("That HEX colour is invalid. Enter six digits after #, for example #FF6B6B.")
             return STEP_THEME
-        build_data = context.user_data.get("build_data", {})
         build_data["theme_hex"] = chosen
         build_data["theme"] = "custom"
         context.user_data["awaiting_custom_hex"] = False
     else:
-        theme = next((key for key, value in THEME_PALETTES.items() if value["label"].lower() in chosen.lower()), "emerald")
-        build_data = context.user_data.get("build_data", {})
+        theme = next((key for key, value in THEME_PALETTES.items() if value["label"].lower() in chosen.lower()), None)
+        if not theme:
+            await update.message.reply_text("Please choose one of the displayed colours or enter your own HEX colour.")
+            return STEP_THEME
         build_data["theme"] = theme
         build_data.pop("theme_hex", None)
+    await update.message.reply_text(
+        "✨ Step 6 of 6: Choose a design style. Visitors can switch between light and dark mode on the finished website.",
+        reply_markup=design_style_keyboard()
+    )
+    return STEP_STYLE
 
+
+async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    build_data = context.user_data.get("build_data", {})
     status_msg = await update.message.reply_text(
         "⚡ Building and deploying your custom Mini-App...",
         reply_markup=ReplyKeyboardRemove()
     )
-
     try:
         html_code = render_interactive_webapp(build_data)
         site_id = f"app_{uuid.uuid4().hex[:8]}"
-        file_path = os.path.join(GENERATED_SITES_DIR, f"{site_id}.html")
-
-        # Back up first, then atomically publish the local cache copy.
         await asyncio.to_thread(upload_site_to_supabase, site_id, html_code)
         await asyncio.to_thread(write_site_file_atomic, site_id, html_code)
-
         user_id = update.effective_user.id
-        USER_WEB_PROJECTS.setdefault(user_id, []).append({"site_id": site_id, "title": build_data.get("title", "Untitled"), "type": build_data.get("type", "store")})
+        USER_WEB_PROJECTS.setdefault(user_id, []).append({
+            "site_id": site_id,
+            "title": build_data.get("title", "Untitled"),
+            "type": build_data.get("type", "store")
+        })
         projects = load_saved_projects()
-        projects.append({"site_id": site_id, "user_id": int(user_id), "title": str(build_data.get("title", "Untitled"))[:100], "type": str(build_data.get("type", "store"))[:30], "build_data": build_data, "created_at": int(time.time())})
+        projects.append({
+            "site_id": site_id,
+            "user_id": int(user_id),
+            "title": str(build_data.get("title", "Untitled"))[:100],
+            "type": str(build_data.get("type", "store"))[:30],
+            "build_data": build_data,
+            "created_at": int(time.time())
+        })
         save_saved_projects(projects)
-
         base_url = os.getenv("RENDER_EXTERNAL_URL", "https://your-app-name.onrender.com").rstrip("/")
         live_url = f"{base_url}/apps/{site_id}"
-
         keyboard = [
             [InlineKeyboardButton("🚀 Open Live Mini-App", web_app={"url": live_url})],
             [InlineKeyboardButton("🌐 Open in External Browser", url=live_url)]
         ]
         await update.message.reply_text(
-            f"✅ **{build_data.get('title')} is Live!**\n\n"
-            f"🔗 **URL:** `{live_url}`\n"
+            f"✅ **{build_data.get('title')} is Live!**\\n\\n"
+            f"🔗 **URL:** `{live_url}`\\n"
             f"Want to build another? Send `/build` anytime.",
             reply_markup=InlineKeyboardMarkup(keyboard),
             parse_mode="Markdown"
         )
-    except Exception as e:
-        print(f"[!] Mini-App build failed: {e}")
-        await update.message.reply_text("❌ We couldn’t complete your Mini-App build. Please try again. If the problem continues, contact the administrator.")
-
+    except Exception as exc:
+        print(f"[!] Mini-App build failed: {exc}")
+        await update.message.reply_text(
+            "❌ We couldn’t complete your Mini-App build. Please try again. If the problem continues, contact the administrator."
+        )
     return ConversationHandler.END
+
+
+async def build_step_style(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chosen = (update.message.text or "").strip().lower()
+    labels = {
+        "✨ minimalist": "minimalist",
+        "✨ luxury": "luxury",
+        "✨ modern": "modern",
+        "✨ corporate": "corporate",
+        "✨ creative": "creative",
+        "✨ futuristic": "futuristic",
+        "✨ elegant": "elegant",
+    }
+    if chosen == "use default motion effects":
+        context.user_data["build_data"]["design_style"] = "modern"
+        context.user_data["build_data"]["animations"] = True
+    elif chosen in labels:
+        context.user_data["build_data"]["design_style"] = labels[chosen]
+        context.user_data["build_data"]["animations"] = True
+    else:
+        await update.message.reply_text("Please select one of the seven design styles shown.")
+        return STEP_STYLE
+    return await publish_built_site(update, context)
+
 
 async def build_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Clear the active wizard data so the next /build starts cleanly.
