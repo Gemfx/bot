@@ -513,11 +513,20 @@ async def serve_generated_site_robots(site_id: str, request: Request):
     return Response(build_site_robots(site_id, str(request.base_url)), media_type="text/plain")
 
 
+def generated_site_response(html_code: str) -> HTMLResponse:
+    """Return public generated-site HTML with conservative browser security headers."""
+    response = HTMLResponse(html_code)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    return response
+
+
 @api_app.get("/apps/{site_id}", response_class=HTMLResponse)
 async def serve_generated_app(site_id: str, request: Request = None):
     html_code = await get_generated_site_html(site_id)
     canonical_url = str(request.url).split("?", 1)[0] if request else ""
-    return HTMLResponse(render_site_page(html_code, site_id, "home", canonical_url))
+    return generated_site_response(render_site_page(html_code, site_id, "home", canonical_url))
 
 
 @api_app.get("/apps/{site_id}/{page_slug}", response_class=HTMLResponse)
@@ -526,7 +535,7 @@ async def serve_generated_app_page(site_id: str, page_slug: str, request: Reques
         raise HTTPException(status_code=404, detail="Website page not found.")
     html_code = await get_generated_site_html(site_id)
     canonical_url = str(request.url).split("?", 1)[0] if request else ""
-    return HTMLResponse(render_site_page(html_code, site_id, page_slug, canonical_url))
+    return generated_site_response(render_site_page(html_code, site_id, page_slug, canonical_url))
 
 def get_active_edit_preview(token: str):
     draft = EDIT_PREVIEW_DRAFTS.get(token)
