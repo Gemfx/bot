@@ -357,7 +357,7 @@ def render_site_page(html_code: str, site_id: str, page_slug: str, canonical_url
     title_match = re.search(r"<title>(.*?)</title>", html_code, flags=re.IGNORECASE | re.DOTALL)
     site_title = html_lib.unescape(title_match.group(1)).strip() if title_match else "Website"
     description_match = re.search(
-        r"<meta\\s+name=['\\"]description['\\"]\\s+content=['\\"](.*?)['\\"]",
+        r"""<meta\s+name=[\"']description[\"']\s+content=[\"'](.*?)[\"']""",
         html_code,
         flags=re.IGNORECASE | re.DOTALL,
     )
@@ -375,9 +375,8 @@ def render_site_page(html_code: str, site_id: str, page_slug: str, canonical_url
     escaped_title = html_lib.escape(page_title, quote=True)
     escaped_description = html_lib.escape(page_description, quote=True)
     escaped_canonical = html_lib.escape(canonical_url, quote=True)
-    html_code = re.sub(r"<title>.*?</title>", f"<title>{escaped_title}</title>", html_code, count=1, flags=re.IGNORECASE | re.DOTALL)
     html_code = re.sub(
-        r"<meta\\s+name=['\\"]description['\\"]\\s+content=['\\"] .*?['\\"]\\s*/?>".replace("content=['\\"] ", "content=['\\"]"),
+        r"""<meta\s+name=[\"']description[\"']\s+content=[\"'].*?[\"']\s*/?>""",
         f'<meta name="description" content="{escaped_description}">',
         html_code,
         count=1,
