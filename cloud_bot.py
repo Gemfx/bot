@@ -353,10 +353,12 @@ def render_site_page(html_code: str, site_id: str, page_slug: str) -> str:
     if page_slug not in SITE_PAGE_SLUGS:
         raise ValueError("Unsupported website page.")
     page_css = """
+#contact-page{display:none}
 body[data-current-page="home"] #offerings,body[data-current-page="home"] #about,body[data-current-page="home"] footer{display:none}
 body[data-current-page="services"] #home>.hero,body[data-current-page="services"] #home>.trust,body[data-current-page="services"] #about,body[data-current-page="services"] footer{display:none}
 body[data-current-page="about"] #home>.hero,body[data-current-page="about"] #home>.trust,body[data-current-page="about"] #offerings,body[data-current-page="about"] footer{display:none}
 body[data-current-page="contact"] #home>.hero,body[data-current-page="contact"] #home>.trust,body[data-current-page="contact"] #offerings,body[data-current-page="contact"] #about{display:none}
+body[data-current-page="contact"] #contact-page{display:block}
 """
     html_code = html_code.replace("<body ", f'<body data-current-page="{page_slug}" ')
     html_code = html_code.replace("</style>", page_css + "</style>", 1)
@@ -375,6 +377,16 @@ body[data-current-page="contact"] #home>.hero,body[data-current-page="contact"] 
         flags=re.DOTALL,
     )
     html_code = html_code.replace('href="#home"', f'href="{base}/home"', 1)
+    html_code = html_code.replace('href="#offerings"', f'href="{base}/services"')
+    html_code = html_code.replace('href="#about"', f'href="{base}/about"')
+    contact_panel = (
+        '<section class="section" id="contact-page"><div class="section-head"><div>'
+        '<div class="eyebrow">GET IN TOUCH</div><h2>Let’s start a conversation</h2>'
+        '<p class="section-sub">Tell us what you need and our team will get back to you.</p>'
+        '</div></div><button class="primary" id="contactPageBtn" type="button">Send an enquiry</button></section>'
+    )
+    html_code = html_code.replace('<footer id="contact">', contact_panel + '<footer id="contact">', 1)
+    html_code = html_code.replace("$('contactBtn').onclick=()=>openModal(null);", "$('contactBtn').onclick=()=>openModal(null);if($('contactPageBtn'))$('contactPageBtn').onclick=()=>openModal(null);")
     return html_code
 
 
