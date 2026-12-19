@@ -613,44 +613,80 @@ async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return STEP_TYPE
 
 async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text.lower()
-    if "store" in text or "commerce" in text:
-        app_type = "store"
-    elif "crypto" in text or "staking" in text:
-        app_type = "crypto"
-    elif "booking" in text or "service" in text:
-        app_type = "booking"
+    chosen = update.message.text.strip()
+    if context.user_data.get("awaiting_custom_type"):
+        context.user_data["build_data"]["type"] = "custom"
+        context.user_data["build_data"]["custom_type"] = chosen[:80]
+        context.user_data["awaiting_custom_type"] = False
+        app_type = "custom"
     else:
-        app_type = "portfolio"
+        text = chosen.lower()
+        mapping = [
+            ("store", ("store", "commerce", "shop")),
+            ("crypto", ("crypto", "staking")),
+            ("booking", ("booking",)),
+            ("portfolio", ("portfolio",)),
+            ("agency", ("agency", "business")),
+            ("restaurant", ("restaurant", "food")),
+            ("real_estate", ("real estate", "property")),
+            ("education", ("education", "course")),
+            ("events", ("event", "ticket")),
+            ("saas", ("saas", "web app")),
+            ("fitness", ("fitness", "wellness")),
+            ("blog", ("blog", "magazine")),
+        ]
+        app_type = next((kind for kind, words in mapping if any(word in text for word in words)), None)
+        if "custom" in text:
+            context.user_data["awaiting_custom_type"] = True
+            await update.message.reply_text("Describe your website idea (for example: travel platform, online community, job board, NGO, marketplace):", reply_markup=ReplyKeyboardRemove())
+            return STEP_TYPE
+        if not app_type:
+            app_type = "custom"
+            context.user_data["build_data"]["custom_type"] = chosen[:80]
+        context.user_data["build_data"]["type"] = app_type
 
-    context.user_data["build_data"]["type"] = app_type
-    title_labels = {"store": "Store Name", "crypto": "Vault / Crypto Platform Name", "booking": "Booking Business Name", "portfolio": "Portfolio / Brand Name"}
+    title_labels = {"store":"Store Name","crypto":"Crypto Platform Name","booking":"Booking Business Name","portfolio":"Portfolio Name"}
+    label = title_labels.get(app_type, (context.user_data["build_data"].get("custom_type") or app_type.replace("_"," ").title()) + " Name")
     title_options = {
-        "store": ["Gemi Wears Store", "Urban Threads", "The Style House", "My Online Store"],
-        "crypto": ["Alpha Vault", "Nova Staking Hub", "CoinSphere", "Digital Asset Hub"],
-        "booking": ["Luxe Appointment Studio", "QuickBook", "Prime Services", "EasyAppointments"],
-        "portfolio": ["Alex Johnson Portfolio", "Creative Studio", "My Professional Profile", "Personal Brand Hub"],
+        "store":["Gemi Wears Store","Urban Threads","The Style House","My Online Store"],
+        "crypto":["Alpha Vault","Nova Staking Hub","CoinSphere","Digital Asset Hub"],
+        "booking":["Luxe Appointment Studio","QuickBook","Prime Services","EasyAppointments"],
+        "portfolio":["Creative Studio","My Professional Profile","Personal Brand Hub","The Workroom"],
     }
-    keyboard = [[name] for name in title_options[app_type]]
+    keyboard = [[name] for name in title_options.get(app_type, ["The "+label,"Modern "+label,"My "+label,"Create My Brand"])]
     keyboard.append(["✍️ Enter my own name"])
-    await update.message.reply_text(
-        f"✏️ **Step 2 of 5: {title_labels[app_type]}**\n\nTap a name idea, or choose to enter your own:",
-        reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
-        parse_mode="Markdown"
-    )
+    await update.message.reply_text(f"✏️ **Step 2 of 5: {label}**\n\nChoose a name idea or enter your own:", reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True), parse_mode="Markdown")
     return STEP_TITLE
 
 DESC_OPTIONS = {
-    "store": ["Premium products made for everyday style.", "Discover quality products at great prices.", "Your destination for unique finds and essentials.", "A collection selected with care, made for you."],
-    "crypto": ["Explore digital assets and staking opportunities in one place.", "Discover and track a wide range of cryptocurrencies.", "Your hub for digital assets, portfolio insights, and crypto tools.", "Explore supported tokens and learn about staking opportunities."],
-    "booking": ["Book trusted services quickly and conveniently.", "Simple online booking for services that fit your schedule.", "Quality services, easy scheduling, and a smooth experience.", "Find a service, choose a time, and book with ease."],
-    "portfolio": ["Creative professional turning ideas into practical results.", "A showcase of my skills, projects, and professional journey.", "Building thoughtful solutions through creativity and technology.", "Explore my work, experience, and the value I bring."],
+    "store":["Premium products made for everyday style.","Discover quality products at great prices.","Your destination for unique finds and essentials.","A collection selected with care, made for you."],
+    "crypto":["Explore digital assets and staking opportunities in one place.","Discover and track a wide range of cryptocurrencies.","Your hub for digital assets, portfolio insights, and crypto tools."],
+    "booking":["Book trusted services quickly and conveniently.","Simple online booking for services that fit your schedule.","Quality services, easy scheduling, and a smooth experience."],
+    "portfolio":["A showcase of my skills, projects, and professional journey.","Building thoughtful solutions through creativity and technology.","Explore my work, experience, and the value I bring."],
+    "agency":["We help ambitious brands turn ideas into meaningful results.","Creative strategy, thoughtful design and digital solutions."],
+    "restaurant":["Freshly prepared favourites, made for good moments.","Discover our menu and enjoy something delicious."],
+    "real_estate":["Find spaces that fit your lifestyle and goals.","Explore properties and arrange a viewing with our team."],
+    "education":["Practical learning for your next big step.","Build useful skills with flexible learning experiences."],
+    "events":["Discover experiences, connect with people and make memories.","Find your next event and reserve your interest."],
+    "saas":["Simple digital tools designed to help you work smarter.","Explore features built around your workflow."],
+    "fitness":["Personalised support for a stronger, healthier routine.","Find a plan that fits your goals and lifestyle."],
+    "blog":["Ideas, stories and perspectives worth your time.","Explore fresh insights across topics that matter."],
+    "custom":["A digital experience designed around your idea.","Tell your story and help visitors take the next step."]
 }
 
 ITEM_OPTIONS = {
-    "store": ["T-Shirts", "Hoodies", "Sneakers", "Accessories", "Bags", "Jeans"],
-    "booking": ["Consultation", "Personal Appointment", "Premium Package", "Home Service", "Express Service", "Follow-up Session"],
-    "portfolio": ["Graphic Design", "Web Development", "Data Analytics", "Video Editing", "UI / UX Design", "Project Highlights"],
+    "store":["T-Shirts","Hoodies","Sneakers","Accessories","Bags","Jeans","Watches","Beauty","Home essentials","New arrivals"],
+    "booking":["Consultation","Personal Appointment","Premium Package","Home Service","Express Service","Follow-up Session","Virtual Session","Group Session"],
+    "portfolio":["Graphic Design","Web Development","Data Analytics","Video Editing","UI / UX Design","Project Highlights","Brand Strategy","Photography"],
+    "agency":["Brand Identity","Website Design","Social Media","Digital Marketing","Consulting","Content Production"],
+    "restaurant":["Starters","Main Dishes","Specials","Drinks","Desserts","Family Combos"],
+    "real_estate":["Apartments","Houses","Land","Commercial Property","Short-let","Property Management"],
+    "education":["Beginner Course","Professional Course","Live Classes","Mentorship","Study Materials","Certification"],
+    "events":["Conference","Workshop","Networking","Concert","VIP Access","General Admission"],
+    "saas":["Dashboard","Analytics","Team Workspace","Automation","Integrations","Premium Plan"],
+    "fitness":["Personal Training","Group Classes","Nutrition Coaching","Fitness Assessment","Online Coaching"],
+    "blog":["Featured Stories","Technology","Business","Lifestyle","Interviews","Guides"],
+    "custom":["Our Services","What We Offer","Featured Work","Why Choose Us","About Us","Contact"]
 }
 
 def item_selection_keyboard(context):
@@ -714,7 +750,7 @@ async def build_step_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return STEP_TITLE
     context.user_data["build_data"]["title"] = chosen_title
     app_type = context.user_data["build_data"].get("type", "store")
-    keyboard = [[option] for option in DESC_OPTIONS.get(app_type, DESC_OPTIONS["portfolio"])]
+    keyboard = [[option] for option in DESC_OPTIONS.get(app_type, DESC_OPTIONS["custom"])]
     keyboard.append(["✍️ Write my own description"])
     await update.message.reply_text(
         "📝 **Step 3 of 5: Description / Tagline**\n\nChoose a suggested description, or write your own:",
