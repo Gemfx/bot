@@ -203,6 +203,34 @@ class MiniAppDesignUpgradeTests(unittest.TestCase):
         self.assertIn("numericPrice", html)
         self.assertIn("matchesCategory", html)
 
+    def test_each_generated_page_has_unique_seo_metadata_and_canonical_url(self):
+        source = (
+            '<!doctype html><html><head><title>Sample Brand</title>'
+            '<meta name="description" content="A sample brand description.">'
+            '<meta property="og:title" content="Sample Brand">'
+            '<meta property="og:description" content="A sample brand description.">'
+            '<meta name="twitter:title" content="Sample Brand">'
+            '<meta name="twitter:description" content="A sample brand description.">'
+            '</head><body><div class="navlinks"></div></body></html>'
+        )
+        page = cloud_bot.render_site_page(
+            source, "sample_123", "services",
+            "https://example.com/apps/sample_123/services",
+        )
+        self.assertIn("<title>Services | Sample Brand</title>", page)
+        self.assertIn('rel="canonical" href="https://example.com/apps/sample_123/services"', page)
+        self.assertIn('property="og:url" content="https://example.com/apps/sample_123/services"', page)
+        self.assertIn('name="twitter:description"', page)
+        self.assertIn('"@type": "WebPage"', page)
+        self.assertIn('"url": "https://example.com/apps/sample_123/services"', page)
+
+    def test_home_page_seo_title_stays_brand_name(self):
+        source = '<html><head><title>Sample Brand</title><meta name="description" content="Brand description"></head><body><div class="navlinks"></div></body></html>'
+        page = cloud_bot.render_site_page(source, "sample_123", "home", "https://example.com/apps/sample_123")
+        self.assertIn("<title>Sample Brand</title>", page)
+        self.assertIn('rel="canonical" href="https://example.com/apps/sample_123"', page)
+
+
 class MiniAppInputHardeningTests(unittest.TestCase):
     def test_renderer_restricts_untrusted_site_type_before_html_interpolation(self):
         html = cloud_bot.render_interactive_webapp({
