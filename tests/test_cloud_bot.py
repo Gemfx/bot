@@ -413,3 +413,32 @@ class BuildErrorPrivacyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("couldn’t complete your Mini-App build", replies[-1])
         self.assertNotIn("private storage endpoint details", replies[-1])
 
+
+
+class CommandRateLimitTests(unittest.TestCase):
+    def setUp(self):
+        cloud_bot.COMMAND_RATE_LIMITS.clear()
+
+    def test_allows_five_requests_then_limits_sixth(self):
+        with patch.object(cloud_bot.time, "monotonic", return_value=100.0):
+            for _ in range(5):
+                self.assertTrue(cloud_bot.allow_command_request("telegram", 77, "crypto"))
+            self.assertFalse(cloud_bot.allow_command_request("telegram", 77, "crypto"))
+
+    def test_rate_limits_are_isolated_by_user_platform_and_command(self):
+        with patch.object(cloud_bot.time, "monotonic", return_value=100.0):
+            for _ in range(5):
+                cloud_bot.allow_command_request("telegram", 77, "crypto")
+            self.assertTrue(cloud_bot.allow_command_request("telegram", 88, "crypto"))
+            self.assertTrue(cloud_bot.allow_command_request("discord", 77, "crypto"))
+            self.assertTrue(cloud_bot.allow_command_request("telegram", 77, "ai"))
+
+    def test_rate_limit_expires_after_window(self):
+        with patch.object(cloud_bot.time, "monotonic", return_value=100.0):
+            for _ in range(5):
+                cloud_bot.allow_command_request("telegram", 77, "crypto")
+        with patch.object(cloud_bot.time, "monotonic", return_value=161.0):
+            self.assertTrue(cloud_bot.allow_command_request("telegram", 77, "crypto"))
+
+    def test_missing_user_is_rejected(self):
+        self.assertFalse(cloud_bot.allow_command_request("telegram", None, "crypto"))
