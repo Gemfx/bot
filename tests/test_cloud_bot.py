@@ -4,6 +4,54 @@ from unittest.mock import patch
 import cloud_bot
 
 
+class TelegramOwnerCommandAccessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_non_owner_cannot_start_builder(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=12345),
+            effective_message=message,
+        )
+        context = SimpleNamespace(user_data={})
+        with patch.object(cloud_bot, "is_telegram_owner", return_value=False):
+            result = await cloud_bot.build_start(update, context)
+        self.assertEqual(result, cloud_bot.ConversationHandler.END)
+        message.reply_text.assert_awaited_once()
+        self.assertFalse(context.user_data)
+
+    async def test_non_owner_cannot_view_saved_apps(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=12345),
+            effective_message=message,
+        )
+        with patch.object(cloud_bot, "is_telegram_owner", return_value=False), \\
+             patch.object(cloud_bot, "load_saved_projects") as load_projects:
+            await cloud_bot.tg_myapps(update, SimpleNamespace())
+        message.reply_text.assert_awaited_once()
+        load_projects.assert_not_called()
+
+    async def test_non_owner_cannot_edit_saved_apps(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=12345),
+            effective_message=message,
+        )
+        with patch.object(cloud_bot, "is_telegram_owner", return_value=False), \\
+             patch.object(cloud_bot, "load_saved_projects") as load_projects:
+            await cloud_bot.tg_edit(update, SimpleNamespace(args=[]))
+        message.reply_text.assert_awaited_once()
+        load_projects.assert_not_called()
+
+
 class MiniAppSafetyTests(unittest.TestCase):
     def test_telegram_token_uses_canonical_environment_name(self):
         token = cloud_bot.resolve_telegram_bot_token({
