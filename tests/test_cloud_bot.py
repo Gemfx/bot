@@ -105,6 +105,20 @@ class MiniAppSafetyTests(unittest.TestCase):
         })
         self.assertIn("--accent:#10b981", html)
 
+    def test_store_cart_persists_per_site_and_validates_saved_items(self):
+        html = cloud_bot.render_interactive_webapp({"type": "store", "title": "Demo Store"})
+        self.assertIn("website-cart:", html)
+        self.assertIn("localStorage.getItem(cartStorageKey)", html)
+        self.assertIn("localStorage.setItem(cartStorageKey", html)
+        self.assertIn("Number.isInteger(item.quantity)", html)
+        self.assertIn("data-site-id=", cloud_bot.render_site_page(html, "app_demo123", "home"))
+
+    def test_cart_is_persisted_after_quantity_and_remove_updates(self):
+        html = cloud_bot.render_interactive_webapp({"type": "store"})
+        self.assertIn("persistCart();", html)
+        self.assertIn("cart.splice(i,1);renderCart();", html)
+        self.assertIn("item.quantity=Math.min(99", html)
+
 
 class MiniAppDesignUpgradeTests(unittest.TestCase):
     def test_supported_design_styles_are_applied(self):
