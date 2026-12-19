@@ -1989,7 +1989,11 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 data=image_bytes,
                 headers={"Content-Type": "image/jpeg", "x-upsert": "true"},
             )
-            build_data["images"] = [f"{os.getenv('RENDER_EXTERNAL_URL', '').rstrip('/')}/assets/{site_id}.jpg"]
+            saved_image = await asyncio.to_thread(supabase_storage_request, "GET", f"sites/{site_id}.jpg")
+            if saved_image.content != image_bytes:
+                raise RuntimeError("Generated website image could not be verified in cloud storage.")
+            asset_base_url = os.getenv("RENDER_EXTERNAL_URL", "http://localhost:10000").rstrip("/")
+            build_data["images"] = [f"{asset_base_url}/assets/{site_id}.jpg"]
         html_code = render_interactive_webapp(build_data)
         await asyncio.to_thread(upload_site_to_supabase, site_id, html_code)
         await asyncio.to_thread(write_site_file_atomic, site_id, html_code)
