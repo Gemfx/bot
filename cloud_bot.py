@@ -360,7 +360,7 @@ body[data-current-page="about"] #home>.hero,body[data-current-page="about"] #hom
 body[data-current-page="contact"] #home>.hero,body[data-current-page="contact"] #home>.trust,body[data-current-page="contact"] #offerings,body[data-current-page="contact"] #about{display:none}
 body[data-current-page="contact"] #contact-page{display:block}
 """
-    html_code = html_code.replace("<body ", f'<body data-current-page="{page_slug}" ')
+    html_code = re.sub(r"<body(?=[\s>])", f'<body data-current-page="{page_slug}" ', html_code, count=1)
     html_code = html_code.replace("</style>", page_css + "</style>", 1)
     base = f"/apps/{site_id}"
     nav_links = (
