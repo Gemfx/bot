@@ -712,14 +712,18 @@ def item_selection_keyboard(context):
 
 async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    await query.answer()
     action = query.data
     if action == "bi:custom":
+        await query.answer()
         context.user_data["awaiting_custom_item"] = True
         await query.message.reply_text("Type your own item or service. Separate multiple entries with commas.")
         return STEP_ITEMS
     if action == "bi:done":
         selected = context.user_data.get("item_selected", [])
+        if not selected:
+            await query.answer("Select at least one item first.", show_alert=True)
+            return STEP_ITEMS
+        await query.answer()
         if not selected:
             await query.answer("Select at least one item first.", show_alert=True)
             return STEP_ITEMS
