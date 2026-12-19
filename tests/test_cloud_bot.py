@@ -115,6 +115,14 @@ class MiniAppSafetyTests(unittest.TestCase):
         self.assertIn("siteNav.querySelectorAll('a')", html)
         self.assertIn(".nav.menu-open .navlinks", html)
 
+    def test_generated_site_has_skip_link_focus_styles_and_named_navigation(self):
+        html = cloud_bot.render_interactive_webapp({"type": "agency", "title": "Demo Studio"})
+        self.assertIn('class="skip-link" href="#home">Skip to main content</a>', html)
+        self.assertIn('aria-label="Main navigation"', html)
+        self.assertIn('.skip-link:focus', html)
+        self.assertIn(':focus-visible', html)
+        self.assertIn('alt="Demo Studio featured image"', html)
+
     def test_mobile_navigation_starts_hidden_until_menu_is_opened(self):
         html = cloud_bot.render_interactive_webapp({"type": "agency"})
         self.assertIn("@media(max-width:760px)", html)
