@@ -501,7 +501,7 @@ class DirectEditPersistenceTests(unittest.IsolatedAsyncioTestCase):
              patch.object(cloud_bot, "render_interactive_webapp", return_value="<html>updated</html>"), \
              patch.object(cloud_bot, "upload_site_to_supabase"), \
              patch.object(cloud_bot, "save_saved_projects") as save_projects, \
-             patch("builtins.open", unittest.mock.mock_open()):
+             patch.object(cloud_bot, "write_site_file_atomic"):
             await cloud_bot.tg_edit(update, context)
         self.assertEqual(project["title"], "After")
         save_projects.assert_called_once_with(projects)
