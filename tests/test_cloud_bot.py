@@ -798,6 +798,16 @@ class CommandRateLimitTests(unittest.TestCase):
     def test_missing_user_is_rejected(self):
         self.assertFalse(cloud_bot.allow_command_request("telegram", None, "crypto"))
 
+class GeneratedSiteRobotsTests(unittest.TestCase):
+    def test_robots_txt_uses_real_newlines_and_points_to_sitemap(self):
+        robots = cloud_bot.build_site_robots("app_demo123", "https://example.com/")
+        self.assertEqual(robots.splitlines(), [
+            "User-agent: *",
+            "Allow: /apps/app_demo123",
+            "Sitemap: https://example.com/apps/app_demo123/sitemap.xml",
+        ])
+
+
 class ContactValidationTests(unittest.IsolatedAsyncioTestCase):
     def test_contact_validator_accepts_email_and_international_phone(self):
         self.assertTrue(cloud_bot.is_valid_contact("customer@example.com"))
