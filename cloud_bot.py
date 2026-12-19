@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 import requests
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
 
 from telegram import Update, BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
@@ -129,6 +129,7 @@ def download_projects_index() -> list:
 
 
 USER_WEB_PROJECTS = {}
+SITE_REQUEST_RATE_LIMIT = {}
 COINGECKO_COIN_CATALOGUE = []
 COINGECKO_CATALOGUE_FETCHED_AT = 0
 
@@ -280,6 +281,60 @@ async def serve_generated_app(site_id: str):
 @api_app.get("/api/mining-status")
 async def get_mining_status():
     return {"status": "online", "accounts": MINING_STATUS_STORE}
+
+
+@api_app.post("/api/site-request")
+async def submit_site_request(payload: dict, request: Request):
+    """Receive website requests submitted from an external browser and forward them to the owner."""
+    now = time.time()
+    client_ip = request.client.host if request.client else "unknown"
+    recent = [stamp for stamp in SITE_REQUEST_RATE_LIMIT.get(client_ip, []) if now - stamp < 600]
+    if len(recent) >= 5:
+        raise HTTPException(status_code=429, detail="Too many requests. Please try again later.")
+    recent.append(now)
+    SITE_REQUEST_RATE_LIMIT[client_ip] = recent
+
+    if not TELEGRAM_OWNER_IDS or tg_app_global is None:
+        raise HTTPException(status_code=503, detail="Website request delivery is not configured.")
+
+    customer = payload.get("customer") if isinstance(payload.get("customer"), dict) else {}
+    request_type = str(payload.get("type", "contact_request")).replace("_", " ").title()[:60]
+    title = str(payload.get("title", payload.get("store", "Website")))[:100]
+    lines = [
+        "📩 NEW WEBSITE REQUEST",
+        f"Website: {title}",
+        f"Request: {request_type}",
+        "Source: External browser",
+        f"Name: {str(customer.get('name', 'Not provided'))[:100]}",
+        f"Contact: {str(customer.get('contact', 'Not provided'))[:120]}",
+        f"Preferred date/details: {str(customer.get('when', 'Not provided'))[:120]}",
+        f"Message: {str(customer.get('message', ''))[:500]}",
+    ]
+    if payload.get("item"):
+        lines.append(f"Selected: {str(payload.get('item'))[:150]}")
+    order_items = payload.get("items", [])
+    if isinstance(order_items, list):
+        lines.append("Items:")
+        for item in order_items[:30]:
+            if isinstance(item, dict):
+                try:
+                    quantity = max(1, min(int(item.get("quantity", 1)), 99))
+                except (TypeError, ValueError):
+                    quantity = 1
+                lines.append(f"• {quantity} × {str(item.get('name', 'Item'))[:100]} — {str(item.get('price', 'Price on request'))[:50]}")
+
+    sent = False
+    for owner_id in TELEGRAM_OWNER_IDS:
+        try:
+            await tg_app_global.bot.send_message(chat_id=int(owner_id), text="\\n".join(lines))
+            sent = True
+        except Exception as exc:
+            print(f"[!] Could not forward external website request to owner {owner_id}: {exc}")
+    if not sent:
+        raise HTTPException(status_code=502, detail="We couldn't deliver your request right now.")
+    return {"ok": True}
+
+
 
 
 def render_storefront(data: dict) -> str:
@@ -554,21 +609,33 @@ if (tg) {{ tg.ready(); tg.expand(); }}
 const cart = [];
 const $ = id => document.getElementById(id);
 function toast(message) {{ $('toast').textContent=message; $('toast').classList.add('show'); setTimeout(()=>$('toast').classList.remove('show'),3000); }}
-function sendRequest(payload) {{
-  if (tg && tg.initData) {{ tg.sendData(JSON.stringify(payload)); return; }}
-  const summary = [payload.type, payload.title, payload.item || '', payload.customer ? JSON.stringify(payload.customer) : ''].filter(Boolean).join('\n');
-  if (navigator.clipboard) navigator.clipboard.writeText(summary).then(()=>toast('Request copied. Open this page in Telegram to submit it.'),()=>toast('Open this page in Telegram to submit your request.'));
-  else toast('Open this page in Telegram to submit your request.');
+async function sendRequest(payload) {{
+  if (tg && tg.initData) {{ tg.sendData(JSON.stringify(payload)); return true; }}
+  try {{
+    const response = await fetch('/api/site-request', {{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(payload)}});
+    if (!response.ok) {{
+      let message = 'We could not send your request. Please try again.';
+      try {{ const result = await response.json(); if (result.detail) message = result.detail; }} catch (_) {{}}
+      throw new Error(message);
+    }}
+    toast('Your request has been sent successfully.');
+    return true;
+  }} catch (error) {{
+    toast(error.message || 'Request failed. Please try again.');
+    return false;
+  }}
 }}
 function openModal(item) {{ $('modalTitle').textContent = item ? 'Request: '+item.name : 'Contact '+APP.title; $('modalIntro').textContent=item ? 'Share your details and we will follow up about '+item.name+'.' : 'Send a message and we will get back to you.'; $('modal').classList.add('open'); $('requestForm').dataset.item=item?item.name:''; }}
 function closeModal() {{ $('modal').classList.remove('open'); }}
 $('modalClose').onclick=closeModal; $('modal').addEventListener('click',e=>{{if(e.target===$('modal'))closeModal();}});
-$('requestForm').addEventListener('submit',e=>{{e.preventDefault();const f=new FormData(e.target);sendRequest({{type:APP.type==='booking'?'booking_request':APP.type==='store'?'store_enquiry':APP.type==='restaurant'?'food_order_enquiry':'contact_request',title:APP.title,item:e.target.dataset.item||'',customer:{{name:f.get('name'),contact:f.get('contact'),when:f.get('when'),message:f.get('message')}}}});closeModal();toast('Request prepared.');}});
+$('requestForm').addEventListener('submit',async e=>{{e.preventDefault();const f=new FormData(e.target);const sent=await sendRequest({{type:APP.type==='booking'?'booking_request':APP.type==='store'?'store_enquiry':APP.type==='restaurant'?'food_order_enquiry':'contact_request',title:APP.title,item:e.target.dataset.item||'',customer:{{name:f.get('name'),contact:f.get('contact'),when:f.get('when'),message:f.get('message')}}}});if(sent)closeModal();}});
+
 function renderItems(){{ $('items').innerHTML=''; const photos=Array.isArray(APP.images)?APP.images:[]; const hero=$('home').querySelector('.hero-photo'); if(hero&&photos[0]){{hero.src=photos[0];hero.onerror=()=>hero.remove();}} APP.items.forEach((item,index)=>{{const card=document.createElement('article');card.className='card';card.style.setProperty('--card-index',index%12);const art=document.createElement('div');art.className='card-art';const photo=photos[index%Math.max(1,photos.length)];if(photo){{const img=document.createElement('img');img.className='card-photo';img.src=photo;img.alt=item.name;img.loading='lazy';img.decoding='async';img.referrerPolicy='no-referrer';img.onerror=()=>{{img.remove();art.classList.remove('has-photo');}};art.classList.add('has-photo');art.append(img);}}else{{art.textContent=['✦','◇','✧','◎','✺','◈'][index%6];}}const body=document.createElement('div');body.className='card-body';const h=document.createElement('h3');h.textContent=item.name;const p=document.createElement('p');p.textContent=item.symbol ? item.symbol+' · '+(item.id||'Digital asset') : 'Discover more about '+item.name+'. Contact us for details and availability.';const foot=document.createElement('div');foot.className='card-foot';const price=document.createElement('span');price.className='price';price.textContent=item.price;const btn=document.createElement('button');btn.className='item-btn';btn.textContent=APP.type==='store'?'Add to bag':APP.type==='crypto'?'View asset':APP.type==='blog'?'Read more':APP.type==='portfolio'?'Enquire':' '+({{booking:'Book now',restaurant:'Order enquiry',real_estate:'Request viewing',education:'Enquire now',events:'Reserve interest',fitness:'Choose plan',saas:'Get access',agency:'Request service'}}[APP.type]||'Get details');btn.onclick=()=>{{if(APP.type==='store'){{cart.push(item);renderCart();openCart();}}else if(APP.type==='crypto'){{const url='https://www.coingecko.com/en/coins/'+encodeURIComponent(item.id||item.name.toLowerCase());if(tg)tg.openLink(url);else window.open(url,'_blank','noopener');}}else if(APP.type==='blog'){{openModal(item);}}else{{openModal(item);}}}};foot.append(price,btn);body.append(h,p,foot);card.append(art,body);$('items').append(card);}});}}
 function renderCart(){{ $('cartItems').innerHTML='';cart.forEach((item,i)=>{{const row=document.createElement('div');row.className='cart-line';const name=document.createElement('strong');name.textContent=item.name+' · '+item.price;const remove=document.createElement('button');remove.textContent='Remove';remove.className='secondary';remove.onclick=()=>{{cart.splice(i,1);renderCart();}};row.append(name,remove);$('cartItems').append(row);}});$('cartCount').textContent=cart.length;}}
 function openCart(){{$('drawer').classList.add('open');$('overlay').classList.add('open');}}function closeCart(){{$('drawer').classList.remove('open');$('overlay').classList.remove('open');}}
 $('overlay').onclick=closeCart;$('closeCart').onclick=closeCart;$('navAction').onclick=()=>APP.type==='store'?openCart():openModal(null);$('contactBtn').onclick=()=>openModal(null);
-$('checkout').onclick=()=>{{if(!cart.length){{toast('Add something to your bag first.');return;}}sendRequest({{type:'store_order',store:APP.title,items:cart.map(x=>({{name:x.name,price:x.price,quantity:1}}))}});cart.length=0;renderCart();closeCart();toast('Order request prepared.');}};
+$('checkout').onclick=async()=>{{if(!cart.length){{toast('Add something to your bag first.');return;}}const sent=await sendRequest({{type:'store_order',title:APP.title,store:APP.title,items:cart.map(x=>({{name:x.name,price:x.price,quantity:1}}))}});if(sent){{cart.length=0;renderCart();closeCart();}}}};
+
 renderItems();renderCart();
 </script></body></html>""".replace("__APP_CONFIG__", config)
 
