@@ -1192,7 +1192,7 @@ async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         html_code = render_interactive_webapp(data)
         await asyncio.to_thread(upload_site_to_supabase, site_id, html_code)
-        with open(os.path.join(GENERATED_SITES_DIR, f'{site_id}.html'), 'w', encoding='utf-8') as handle: handle.write(html_code)
+        await asyncio.to_thread(write_site_file_atomic, site_id, html_code)
         project['title'] = str(data.get('title', 'Untitled'))[:100]; project['type'] = str(data.get('type', 'store'))[:30]
         project['build_data'] = data; project['updated_at'] = int(time.time())
         save_saved_projects(projects)
