@@ -723,16 +723,13 @@ async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if not selected:
             await query.answer("Select at least one item first.", show_alert=True)
             return STEP_ITEMS
-        await query.answer()
-        if not selected:
-            await query.answer("Select at least one item first.", show_alert=True)
-            return STEP_ITEMS
         app_type = context.user_data.get("build_data", {}).get("type", "store")
         context.user_data["build_data"]["items"] = ", ".join(selected) if app_type == "store" else selected
         await query.edit_message_text("✅ Selection complete: " + ", ".join(selected[:12]))
         await query.message.reply_text("🎨 Step 5: Choose a colour or enter your own HEX colour.", reply_markup=theme_keyboard())
         return STEP_THEME
     if action.startswith("bi:"):
+        await query.answer()
         try:
             index = int(action.split(":", 1)[1])
             options = context.user_data.get("item_option_values", [])
