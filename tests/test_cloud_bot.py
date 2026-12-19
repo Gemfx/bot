@@ -148,3 +148,93 @@ class WebsiteRequestEndpointTests(unittest.IsolatedAsyncioTestCase):
             cloud_bot.get_active_edit_preview("expired-test")
         self.assertEqual(raised.exception.status_code, 404)
         self.assertNotIn("expired-test", cloud_bot.EDIT_PREVIEW_DRAFTS)
+
+
+
+class StorageReliabilityTests(unittest.TestCase):
+    def test_site_upload_verifies_the_saved_html(self):
+        with patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \
+             patch.object(cloud_bot, "supabase_storage_request") as storage, \
+             patch.object(cloud_bot, "download_site_from_supabase", return_value="<html>ok</html>"):
+            cloud_bot.upload_site_to_supabase("app_test123", "<html>ok</html>")
+        storage.assert_called_once()
+        self.assertEqual(storage.call_args.args[:2], ("POST", "sites/app_test123.html"))
+
+    def test_site_upload_fails_if_read_after_write_does_not_match(self):
+        with patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \
+             patch.object(cloud_bot, "supabase_storage_request"), \
+             patch.object(cloud_bot, "download_site_from_supabase", return_value="<html>old</html>"):
+            with self.assertRaisesRegex(RuntimeError, "verification failed"):
+                cloud_bot.upload_site_to_supabase("app_test123", "<html>new</html>")
+
+    def test_missing_local_site_is_restored_atomically_from_storage(self):
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            old_dir = cloud_bot.GENERATED_SITES_DIR
+            cloud_bot.GENERATED_SITES_DIR = folder
+            try:
+                with patch.object(cloud_bot, "download_site_from_supabase", return_value="<html>restored</html>"):
+                    restored = cloud_bot.ensure_site_file_available("app_restore")
+                with open(restored, encoding="utf-8") as handle:
+                    self.assertEqual(handle.read(), "<html>restored</html>")
+                self.assertFalse(os.path.exists(restored + ".restore.tmp"))
+            finally:
+                cloud_bot.GENERATED_SITES_DIR = old_dir
+
+    def test_transient_storage_error_is_retried_and_then_succeeds(self):
+        import requests
+
+        response = unittest.mock.Mock()
+        response.status_code = 200
+        response.content = b"ok"
+        response.raise_for_status.return_value = None
+        with patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \
+             patch.object(cloud_bot, "SUPABASE_URL", "https://storage.example"), \
+             patch.object(cloud_bot, "SUPABASE_SERVICE_ROLE_KEY", "test-key"), \
+             patch.object(cloud_bot, "requests") as requests_module, \
+             patch.object(cloud_bot.time, "sleep"):
+            requests_module.utils.quote = cloud_bot.requests.utils.quote
+            requests_module.RequestException = requests.RequestException
+            requests_module.request.side_effect = [requests.ConnectionError("temporary"), response]
+            result = cloud_bot.supabase_storage_request("GET", "sites/app_test.html")
+        self.assertIs(result, response)
+        self.assertEqual(requests_module.request.call_count, 2)
+
+    def test_client_storage_error_is_not_retried(self):
+        import requests
+
+        response = unittest.mock.Mock()
+        response.status_code = 400
+        error = requests.HTTPError("bad request", response=response)
+        response.raise_for_status.side_effect = error
+        with patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \
+             patch.object(cloud_bot, "SUPABASE_URL", "https://storage.example"), \
+             patch.object(cloud_bot, "SUPABASE_SERVICE_ROLE_KEY", "test-key"), \
+             patch.object(cloud_bot, "requests") as requests_module, \
+             patch.object(cloud_bot.time, "sleep"):
+            requests_module.utils.quote = cloud_bot.requests.utils.quote
+            requests_module.RequestException = requests.RequestException
+            requests_module.request.return_value = response
+            with self.assertRaises(requests.HTTPError):
+                cloud_bot.supabase_storage_request("GET", "sites/app_test.html")
+        self.assertEqual(requests_module.request.call_count, 1)
+
+
+class DashboardAccessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_dashboard_callback_rejects_non_owner_before_loading_projects(self):
+        class FakeQuery:
+            data = "appdash:delete:app_private"
+            from_user = type("User", (), {"id": 999999})()
+            async def answer(self, *args, **kwargs):
+                self.answered = True
+
+        query = FakeQuery()
+        update = type("Update", (), {"callback_query": query, "effective_user": query.from_user})()
+        context = type("Context", (), {"user_data": {}})()
+        with patch.object(cloud_bot, "is_telegram_owner", return_value=False), \
+             patch.object(cloud_bot, "load_saved_projects") as load_projects:
+            await cloud_bot.tg_app_dashboard_callback(update, context)
+        load_projects.assert_not_called()
+        self.assertTrue(query.answered)
