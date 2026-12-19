@@ -180,16 +180,17 @@ async def lifespan(app: FastAPI):
                 STEP_TYPE:  [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_type)],
                 STEP_TITLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_title)],
                 STEP_DESC:  [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_desc)],
-                STEP_ITEMS: [CallbackQueryHandler(crypto_coin_callback, pattern=r"^cc:"), CallbackQueryHandler(build_item_callback, pattern=r"^bi:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
+                STEP_ITEMS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
                 STEP_THEME: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_theme)],
             },
             fallbacks=[CommandHandler(["cancel", "CANCEL"], build_cancel)],
         )
 
         tg_app_global.add_handler(build_conv)
-        # Fallback for service-selection taps if Telegram delivers a callback after
-        # the ConversationHandler state has drifted or been reset.
-        tg_app_global.add_handler(CallbackQueryHandler(build_item_callback, pattern=r"^bi:toggle:"))
+        # Route inline-keyboard callbacks globally. ConversationHandler can otherwise
+        # swallow callback updates when its current state is out of sync.
+        tg_app_global.add_handler(CallbackQueryHandler(crypto_coin_callback, pattern=r"^cc:"))
+        tg_app_global.add_handler(CallbackQueryHandler(build_item_callback, pattern=r"^bi:"))
         tg_app_global.add_handler(MessageHandler(filters.StatusUpdate.WEB_APP_DATA, handle_webapp_order))
         tg_app_global.add_handler(CommandHandler(["help", "HELP"], tg_help))
         tg_app_global.add_handler(CommandHandler(["crypto", "CRYPTO"], tg_crypto))
