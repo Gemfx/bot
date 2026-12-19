@@ -25,7 +25,7 @@ class TelegramOwnerCommandAccessTests(unittest.IsolatedAsyncioTestCase):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock
 
-        message = SimpleNamespace(reply_text=AsyncMock())
+        message = SimpleNamespace(reply_text=AsyncMock(), text="emerald")
         update = SimpleNamespace(
             effective_user=SimpleNamespace(id=12345),
             effective_message=message,
