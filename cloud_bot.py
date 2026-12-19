@@ -326,7 +326,7 @@ async def submit_site_request(payload: dict, request: Request):
     sent = False
     for owner_id in TELEGRAM_OWNER_IDS:
         try:
-            await tg_app_global.bot.send_message(chat_id=int(owner_id), text="\\n".join(lines))
+            await tg_app_global.bot.send_message(chat_id=int(owner_id), text="\n".join(lines))
             sent = True
         except Exception as exc:
             print(f"[!] Could not forward external website request to owner {owner_id}: {exc}")
