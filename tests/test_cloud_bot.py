@@ -234,3 +234,37 @@ class DashboardAccessTests(unittest.IsolatedAsyncioTestCase):
             await cloud_bot.tg_app_dashboard_callback(update, context)
         load_projects.assert_not_called()
         self.assertTrue(query.answered)
+
+
+
+class DirectEditPersistenceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_direct_edit_persists_the_mutated_project_list_without_reloading_stale_data(self):
+        project = {
+            "site_id": "app_test123",
+            "user_id": 12345,
+            "title": "Before",
+            "type": "store",
+            "build_data": {"type": "store", "title": "Before", "items": ["Item"]},
+        }
+        projects = [project]
+        message = type("Message", (), {})()
+        async def reply_text(*args, **kwargs):
+            return type("Status", (), {"edit_text": self._edit_text})()
+        message.reply_text = reply_text
+        async def edit_text(*args, **kwargs):
+            return None
+        self._edit_text = edit_text
+        update = type("Update", (), {
+            "effective_user": type("User", (), {"id": 12345})(),
+            "message": message,
+        })()
+        context = type("Context", (), {"args": ["app_test123", "title", "After"]})()
+        with patch.object(cloud_bot, "is_telegram_owner", return_value=True), \
+             patch.object(cloud_bot, "load_saved_projects", return_value=projects), \
+             patch.object(cloud_bot, "render_interactive_webapp", return_value="<html>updated</html>"), \
+             patch.object(cloud_bot, "upload_site_to_supabase"), \
+             patch.object(cloud_bot, "save_saved_projects") as save_projects, \
+             patch("builtins.open", unittest.mock.mock_open()):
+            await cloud_bot.tg_edit(update, context)
+        self.assertEqual(project["title"], "After")
+        save_projects.assert_called_once_with(projects)
