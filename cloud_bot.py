@@ -1998,7 +1998,8 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
     values = [value.strip() for value in chosen.split(",") if value.strip()]
     selected = context.user_data.setdefault("item_selected", [])
     if any(len(value) > 180 for value in values) or len(set(selected).union(values)) > 60:
-        await update.message.reply_text("Each listing must be 180 characters or fewer, with no more than 60 listings in total.")        return STEP_ITEMS
+        await update.message.reply_text("Each listing must be 180 characters or fewer, with no more than 60 listings in total.")
+        return STEP_ITEMS
     for value in values:
         if value not in selected:
             selected.append(value)
