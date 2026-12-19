@@ -30,7 +30,13 @@ from telethon.sessions import StringSession
 
 load_dotenv()
 
-TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
+def resolve_telegram_bot_token(environ=None):
+    """Read the canonical bot token name, retaining the legacy name for compatibility."""
+    source = os.environ if environ is None else environ
+    return (source.get("TELEGRAM_BOT_TOKEN") or source.get("TELEGRAM_TOKEN") or "").strip()
+
+
+TELEGRAM_TOKEN = resolve_telegram_bot_token()
 ALLOWED_USERS = [x.strip() for x in os.getenv("ALLOWED_USERS", "").split(",") if x.strip()]
 
 TELEGRAM_OWNER_IDS = set(ALLOWED_USERS)
