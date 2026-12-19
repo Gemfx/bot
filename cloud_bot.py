@@ -656,9 +656,56 @@ ITEM_OPTIONS = {
 def item_selection_keyboard(context):
     app_type = context.user_data.get("build_data", {}).get("type", "store")
     options = context.user_data.get("item_option_values", ITEM_OPTIONS.get(app_type, []))
-    keyboard = [options[i:i + 2] for i in range(0, len(options), 2)]
-    keyboard.extend([["✍️ Add my own"], ["✅ Done selecting"]])
-    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=False)
+    selected = set(context.user_data.get("item_selected", []))
+    keyboard = []
+    for index, option in enumerate(options):
+        mark = "☑️" if option in selected else "▫️"
+        keyboard.append([InlineKeyboardButton(f"{mark} {option[:42]}", callback_data=f"bi:{index}")])
+    keyboard.append([InlineKeyboardButton("✍️ Add my own", callback_data="bi:custom"), InlineKeyboardButton(f"Done ({len(selected)})", callback_data="bi:done")])
+    return InlineKeyboardMarkup(keyboard)
+
+
+async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    action = query.data
+    if action == "bi:custom":
+        context.user_data["awaiting_custom_item"] = True
+        await query.message.reply_text("Type your own item or service. Separate multiple entries with commas.")
+        return STEP_ITEMS
+    if action == "bi:done":
+        selected = context.user_data.get("item_selected", [])
+        if not selected:
+            await query.answer("Select at least one item first.", show_alert=True)
+            return STEP_ITEMS
+        app_type = context.user_data.get("build_data", {}).get("type", "store")
+        context.user_data["build_data"]["items"] = ", ".join(selected) if app_type == "store" else selected
+        await query.edit_message_text("✅ Selection complete: " + ", ".join(selected[:12]))
+        await query.message.reply_text("🎨 Step 5: Choose a colour or enter your own HEX colour.", reply_markup=theme_keyboard())
+        return STEP_THEME
+    if action.startswith("bi:"):
+        try:
+            index = int(action.split(":", 1)[1])
+            options = context.user_data.get("item_option_values", [])
+            value = options[index]
+        except (ValueError, IndexError):
+            return STEP_ITEMS
+        selected = context.user_data.setdefault("item_selected", [])
+        if value in selected:
+            selected.remove(value)
+        else:
+            selected.append(value)
+        await query.edit_message_reply_markup(reply_markup=item_selection_keyboard(context))
+    return STEP_ITEMS
+
+
+def theme_keyboard():
+    names = list(THEME_PALETTES)
+    keyboard = []
+    for index in range(0, len(names), 2):
+        keyboard.append([f"🎨 {THEME_PALETTES[name]['label']}" for name in names[index:index + 2]])
+    keyboard.append(["🌈 Choose my own HEX colour"])
+    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=True)
 
 async def build_step_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chosen_title = update.message.text.strip()
@@ -667,7 +714,7 @@ async def build_step_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return STEP_TITLE
     context.user_data["build_data"]["title"] = chosen_title
     app_type = context.user_data["build_data"].get("type", "store")
-    keyboard = [[option] for option in DESC_OPTIONS[app_type]]
+    keyboard = [[option] for option in DESC_OPTIONS.get(app_type, DESC_OPTIONS["portfolio"])]
     keyboard.append(["✍️ Write my own description"])
     await update.message.reply_text(
         "📝 **Step 3 of 5: Description / Tagline**\n\nChoose a suggested description, or write your own:",
@@ -707,8 +754,8 @@ async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
         step_label = "Assets / Staking Pools"
         options = ["Bitcoin (BTC)", "Ethereum (ETH)", "Solana (SOL)", "BNB (BNB)", "XRP (XRP)", "Dogecoin (DOGE)"]
     else:
-        step_label = {"store": "Products", "booking": "Bookable Services", "portfolio": "Skills / Portfolio Highlights"}[app_type]
-        options = ITEM_OPTIONS[app_type]
+        step_label = {"store": "Products", "booking": "Bookable Services", "portfolio": "Skills / Portfolio Highlights"}.get(app_type, "Services, features or content")
+        options = ITEM_OPTIONS.get(app_type, ["Featured service", "About us", "Contact", "Our story", "Why choose us", "Get started"])
     context.user_data["item_selected"] = []
     context.user_data["item_option_values"] = options
     await update.message.reply_text(
