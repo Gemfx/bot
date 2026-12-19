@@ -281,6 +281,7 @@ class StorageReliabilityTests(unittest.TestCase):
 class StorageFallbackTests(unittest.TestCase):
     def test_project_index_uses_local_cache_when_supabase_is_temporarily_unavailable(self):
         import json
+        import os
         import tempfile
         import requests
 
@@ -295,6 +296,7 @@ class StorageFallbackTests(unittest.TestCase):
                 self.assertEqual(cloud_bot.load_saved_projects(), cached_projects)
 
     def test_project_index_is_not_reported_saved_when_supabase_write_fails(self):
+        import os
         import tempfile
 
         projects = [{"site_id": "app_new", "title": "New site"}]
