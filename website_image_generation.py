@@ -3,7 +3,6 @@ import base64
 import io
 import os
 
-
 def generate_hero_image_data_uri(title: str, description: str, site_type: str, design_style: str) -> str | None:
     """Return a compressed JPEG data URI, or None when generation is unavailable."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -12,7 +11,6 @@ def generate_hero_image_data_uri(title: str, description: str, site_type: str, d
 
     try:
         from google import genai
-        from google.genai.types import GenerateContentConfig, ImageConfig
         from PIL import Image
 
         prompt = (
@@ -28,35 +26,52 @@ def generate_hero_image_data_uri(title: str, description: str, site_type: str, d
             "responsive website hero banner."
         )
         client = genai.Client(api_key=api_key)
-        response = client.models.generate_content(
-            model=os.getenv("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image").strip() or "gemini-2.5-flash-image",
-            contents=prompt,
-            config=GenerateContentConfig(
-                response_modalities=["TEXT", "IMAGE"],
-                image_config=ImageConfig(aspect_ratio="16:9", image_size="1K"),
-            ),
+        model = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image").strip() or "gemini-3.1-flash-image"
+        response = client.interactions.create(
+            model=model,
+            input=prompt,
+            response_format={
+                "type": "image",
+                "mime_type": "image/png",
+                "aspect_ratio": "16:9",
+                "image_size": "1K",
+            },
         )
 
-        for candidate in getattr(response, "candidates", None) or []:
-            content = getattr(candidate, "content", None)
-            for part in getattr(content, "parts", None) or []:
-                inline_data = getattr(part, "inline_data", None)
-                raw_data = getattr(inline_data, "data", None)
-                mime_type = getattr(inline_data, "mime_type", "") or ""
-                if not isinstance(raw_data, (bytes, bytearray)) or not raw_data:
-                    continue
-                if mime_type and not mime_type.lower().startswith("image/"):
-                    continue
+        generated = getattr(response, "output_image", None)
+        encoded_data = getattr(generated, "data", None)
+        mime_type = getattr(generated, "mime_type", "") or "image/png"
 
-                with Image.open(io.BytesIO(raw_data)) as source:
-                    source.load()
-                    image = source.convert("RGB")
-                image.thumbnail((1600, 900), Image.Resampling.LANCZOS)
-                output = io.BytesIO()
-                image.save(output, format="JPEG", quality=82, optimize=True)
-                encoded = base64.b64encode(output.getvalue()).decode("ascii")
-                if len(encoded) <= 3_500_000:
-                    return "data:image/jpeg;base64," + encoded
+        # Also support SDK responses that expose image content only in model-output steps.
+        if not encoded_data:
+            for step in getattr(response, "steps", None) or []:
+                if getattr(step, "type", "") != "model_output":
+                    continue
+                for part in getattr(step, "content", None) or []:
+                    if getattr(part, "type", "") == "image":
+                        encoded_data = getattr(part, "data", None)
+                        mime_type = getattr(part, "mime_type", "") or "image/png"
+                        if encoded_data:
+                            break
+                if encoded_data:
+                    break
+
+        if not encoded_data or not str(mime_type).lower().startswith("image/"):
+            return None
+        image_bytes = (
+            bytes(encoded_data)
+            if isinstance(encoded_data, (bytes, bytearray))
+            else base64.b64decode(encoded_data, validate=True)
+        )
+        with Image.open(io.BytesIO(image_bytes)) as source:
+            source.load()
+            image = source.convert("RGB")
+        image.thumbnail((1600, 900), Image.Resampling.LANCZOS)
+        output = io.BytesIO()
+        image.save(output, format="JPEG", quality=82, optimize=True)
+        encoded = base64.b64encode(output.getvalue()).decode("ascii")
+        if len(encoded) <= 3_500_000:
+            return "data:image/jpeg;base64," + encoded
         return None
     except Exception as exc:
         # Do not expose provider errors or credentials to website visitors.
