@@ -398,6 +398,10 @@ def render_interactive_webapp(data: dict) -> str:
         "custom": ("MADE AROUND YOUR IDEA", "A digital experience built for you.", "Explore", str(data.get("custom_type", "Your idea"))[:120]),
     }
     eyebrow, headline, section_title, section_subtitle = labels.get(app_type, labels["custom"])
+    eyebrow = str(data.get("eyebrow") or eyebrow)[:100]
+    headline = str(data.get("headline") or headline)[:180]
+    section_title = str(data.get("section_title") or section_title)[:100]
+    section_subtitle = str(data.get("section_subtitle") or section_subtitle)[:240]
     safe_title = html_lib.escape(title)
     safe_desc = html_lib.escape(desc)
     safe_eyebrow = html_lib.escape(eyebrow)
@@ -842,6 +846,7 @@ async def tg_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
         items = [x.strip()[:180] for x in value.split(',') if x.strip()]
         if not items or len(items) > 60:
             await update.message.reply_text('Please provide between 1 and 60 listing names separated by commas.'); return
+    elif field in ('headline', 'eyebrow', 'section_title', 'section_subtitle') and value and len(value) <= {'headline':180, 'eyebrow':100, 'section_title':100, 'section_subtitle':240}[field]: pass
     elif field == 'color' and re.fullmatch(r'#[0-9a-fA-F]{6}', value): pass
     else:
         await update.message.reply_text('That value is invalid or too long. Please try again.'); return
@@ -861,6 +866,7 @@ async def tg_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as exc: print(f'[!] Could not load edit data for {site_id}: {exc}')
     if field == 'title': data['title'] = value
     elif field == 'desc': data['desc'] = value
+    elif field in ('headline', 'eyebrow', 'section_title', 'section_subtitle'): data[field] = value
     elif field == 'items': data['items'] = items
     elif field == 'color': data['theme_hex'] = value; data['theme'] = 'custom'
     html_code = render_interactive_webapp(data)
@@ -923,7 +929,7 @@ async def tg_edit_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not project:
             await query.edit_message_text('Saved Mini-App not found. Send /edit to refresh the list.'); return
         context.user_data['pending_site_edit'] = {'site_id': site_id, 'title': project.get('title', 'Untitled')}
-        keyboard = [[InlineKeyboardButton('Website name', callback_data='editf:title'), InlineKeyboardButton('Description', callback_data='editf:desc')], [InlineKeyboardButton('Listings', callback_data='editf:items'), InlineKeyboardButton('Theme colour', callback_data='editf:color')]]
+        keyboard = [[InlineKeyboardButton('Website name', callback_data='editf:title'), InlineKeyboardButton('Description', callback_data='editf:desc')], [InlineKeyboardButton('Hero headline', callback_data='editf:headline'), InlineKeyboardButton('Top label', callback_data='editf:eyebrow')], [InlineKeyboardButton('Section heading', callback_data='editf:section_title'), InlineKeyboardButton('Section subtitle', callback_data='editf:section_subtitle')], [InlineKeyboardButton('Listings', callback_data='editf:items'), InlineKeyboardButton('Theme colour', callback_data='editf:color')]]
         await query.edit_message_text(f"What would you like to update in {project.get('title', 'Untitled')}?", reply_markup=InlineKeyboardMarkup(keyboard)); return
     if len(parts) == 2 and parts[0] == 'editf':
         pending = context.user_data.get('pending_site_edit')
@@ -933,7 +939,7 @@ async def tg_edit_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if field not in ('title', 'desc', 'items', 'color'):
             await query.edit_message_text('Invalid edit option.'); return
         pending['field'] = field
-        prompts = {'title':'Send the new website name (max 100 characters).', 'desc':'Send the new description (max 500 characters).', 'items':'Send the complete listing names, separated by commas (1–60 items).', 'color':'Send a HEX colour, for example #16A34A.'}
+        prompts = {'title':'Send the new website name (max 100 characters).', 'desc':'Send the new description (max 500 characters).', 'headline':'Send the new hero headline (max 180 characters).', 'eyebrow':'Send the new small top label (max 100 characters).', 'section_title':'Send the new section heading (max 100 characters).', 'section_subtitle':'Send the new section subtitle (max 240 characters).', 'items':'Send the complete listing names, separated by commas (1–60 items).', 'color':'Send a HEX colour, for example #16A34A.'}
         await query.edit_message_text(prompts[field] + '\n\nSend /cancel to stop.')
 
 async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
