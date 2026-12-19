@@ -585,18 +585,8 @@ async def discord_help(ctx):
         inline=False
     )
     embed.add_field(
-        name="💻 System & Utilities",
-        value=(
-            "`!specs` — Hardware usage (CPU/RAM/Disk)\n"
-            "`!uptime` — System uptime status\n"
-            "`!processes` — Top RAM-consuming processes\n"
-            "`!shot` — Capture desktop screenshot\n"
-            "`!cam` — Take webcam snapshot\n"
-            "`!inspect <url>` — Deep website technical inspection\n"
-            "`!download <url>` — Download media\n"
-            "`!run <command>` — Execute PowerShell script\n"
-            "`!ai <prompt>` — Ask Gemini AI assistant"
-        ),
+        name="✨ AI Assistant",
+        value="`!ai <prompt>` — Ask the Gemini AI assistant",
         inline=False
     )
     await ctx.send(embed=embed)
