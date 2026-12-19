@@ -268,3 +268,35 @@ class DirectEditPersistenceTests(unittest.IsolatedAsyncioTestCase):
             await cloud_bot.tg_edit(update, context)
         self.assertEqual(project["title"], "After")
         save_projects.assert_called_once_with(projects)
+
+
+
+class PublicEndpointExposureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_public_mining_status_does_not_return_private_account_responses(self):
+        original = cloud_bot.MINING_STATUS_STORE
+        cloud_bot.MINING_STATUS_STORE = {
+            "Account-1": {
+                "@private_bot": {
+                    "status": "READY TO CLAIM",
+                    "last_response": "private account message",
+                    "timestamp": 123,
+                }
+            }
+        }
+        try:
+            result = await cloud_bot.get_mining_status()
+        finally:
+            cloud_bot.MINING_STATUS_STORE = original
+        self.assertEqual(result, {"status": "online"})
+        self.assertNotIn("accounts", result)
+        self.assertNotIn("private account message", str(result))
+
+    def test_telegram_api_credentials_are_not_filled_with_embedded_defaults(self):
+        with patch.object(cloud_bot, "TELEGRAM_API_ID", 0), \
+             patch.object(cloud_bot, "TELEGRAM_API_HASH", ""):
+            self.assertFalse(cloud_bot.telegram_session_credentials_configured())
+
+    def test_telegram_session_requires_both_real_api_credentials(self):
+        with patch.object(cloud_bot, "TELEGRAM_API_ID", 123456), \
+             patch.object(cloud_bot, "TELEGRAM_API_HASH", "configured-test-hash"):
+            self.assertTrue(cloud_bot.telegram_session_credentials_configured())
