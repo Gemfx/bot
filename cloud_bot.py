@@ -3,17 +3,20 @@ import re
 import uuid
 import time
 import asyncio
+import json
+from urllib.parse import urlparse
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
 import requests
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
 
 from telegram import Update, BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.ext import (
     ApplicationBuilder,
+    CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
     MessageHandler,
@@ -30,15 +33,138 @@ load_dotenv()
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
 ALLOWED_USERS = [x.strip() for x in os.getenv("ALLOWED_USERS", "").split(",") if x.strip()]
 
-TELEGRAM_API_ID = int(os.getenv("TELEGRAM_API_ID", "1234567"))
-TELEGRAM_API_HASH = os.getenv("TELEGRAM_API_HASH", "f72565d820fde421d56172f2261dadd4")
+TELEGRAM_OWNER_IDS = set(ALLOWED_USERS)
+if os.getenv("TELEGRAM_OWNER_ID", "").strip():
+    TELEGRAM_OWNER_IDS.add(os.getenv("TELEGRAM_OWNER_ID").strip())
+
+def is_telegram_owner(user_id) -> bool:
+    return bool(user_id is not None and TELEGRAM_OWNER_IDS and str(user_id) in TELEGRAM_OWNER_IDS)
+
+try:
+    TELEGRAM_API_ID = int(os.getenv("TELEGRAM_API_ID", "0").strip() or "0")
+except ValueError:
+    TELEGRAM_API_ID = 0
+TELEGRAM_API_HASH = os.getenv("TELEGRAM_API_HASH", "").strip()
+
+
+def telegram_session_credentials_configured() -> bool:
+    return TELEGRAM_API_ID > 0 and bool(TELEGRAM_API_HASH)
 MINING_BOT_USERNAMES = [b.strip() for b in os.getenv("MINING_BOT_USERNAME", "@UltrawalletTrade_Bot,@ATF_AIRDROP_bot").split(",") if b.strip()]
 
 STATUS_COMMAND = "/claim"
 MINING_STATUS_STORE = {}
-GENERATED_SITES_DIR = "generated_sites"
+EDIT_PREVIEW_DRAFTS = {}
+GENERATED_SITES_DIR = os.getenv("GENERATED_SITES_DIR", "generated_sites")
 os.makedirs(GENERATED_SITES_DIR, exist_ok=True)
+PROJECTS_INDEX_PATH = os.path.join(GENERATED_SITES_DIR, "projects.json")
+
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+SUPABASE_BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "generated-websites").strip()
+
+
+def supabase_storage_configured() -> bool:
+    return bool(SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY and SUPABASE_BUCKET)
+
+
+def supabase_storage_request(method: str, object_path: str, **kwargs):
+    if not supabase_storage_configured():
+        raise RuntimeError("Supabase Storage is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.")
+    safe_path = "/".join(requests.utils.quote(part, safe="") for part in object_path.strip("/").split("/"))
+    url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_BUCKET}/{safe_path}"
+    headers = {"apikey": SUPABASE_SERVICE_ROLE_KEY}
+    # New Supabase secret keys (sb_secret_...) are API keys, not JWTs.
+    # Legacy service_role JWTs are also accepted as Bearer tokens.
+    if not SUPABASE_SERVICE_ROLE_KEY.startswith("sb_secret_"):
+        headers["Authorization"] = f"Bearer {SUPABASE_SERVICE_ROLE_KEY}"
+    headers.update(kwargs.pop("headers", {}))
+    # Retry transient network errors and Supabase throttling/server failures.
+    last_error = None
+    for attempt in range(3):
+        try:
+            response = requests.request(method, url, headers=headers, timeout=30, **kwargs)
+            if response.status_code == 429 or response.status_code >= 500:
+                response.raise_for_status()
+            response.raise_for_status()
+            return response
+        except requests.RequestException as exc:
+            last_error = exc
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            if status_code is not None and status_code != 429 and status_code < 500:
+                raise
+            if attempt < 2:
+                time.sleep(0.8 * (2 ** attempt))
+    raise RuntimeError(f"Supabase Storage request failed after 3 attempts: {last_error}") from last_error
+
+
+def upload_site_to_supabase(site_id: str, html_code: str) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id):
+        raise ValueError("Invalid Mini-App site ID.")
+    supabase_storage_request(
+        "POST", f"sites/{site_id}.html",
+        data=html_code.encode("utf-8"),
+        headers={"Content-Type": "text/html; charset=utf-8", "x-upsert": "true"},
+    )
+    # Confirm the object is readable before the builder reports success.
+    saved_html = download_site_from_supabase(site_id)
+    if saved_html != html_code:
+        raise RuntimeError(f"Supabase verification failed for Mini-App {site_id}.")
+
+
+def download_site_from_supabase(site_id: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id):
+        raise ValueError("Invalid Mini-App site ID.")
+    response = supabase_storage_request("GET", f"sites/{site_id}.html")
+    # Supabase may omit a charset; requests can then decode non-ASCII HTML incorrectly.
+    # The builder uploads UTF-8 bytes, so decode explicitly as UTF-8 for verification.
+    return response.content.decode("utf-8")
+
+
+def ensure_site_file_available(site_id: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id):
+        raise ValueError("Invalid Mini-App site ID.")
+    file_path = os.path.join(GENERATED_SITES_DIR, f"{site_id}.html")
+    if os.path.exists(file_path):
+        return file_path
+    html_code = download_site_from_supabase(site_id)
+    temp_path = file_path + ".restore.tmp"
+    try:
+        with open(temp_path, "w", encoding="utf-8") as handle:
+            handle.write(html_code)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, file_path)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+    return file_path
+
+
+def upload_projects_index(projects: list) -> None:
+    payload = json.dumps(projects, ensure_ascii=False, indent=2).encode("utf-8")
+    supabase_storage_request(
+        "POST", "metadata/projects.json",
+        data=payload,
+        headers={"Content-Type": "application/json", "x-upsert": "true"},
+    )
+    # Read-after-write verification prevents silently claiming a backup succeeded.
+    saved_projects = download_projects_index()
+    if saved_projects != projects:
+        raise RuntimeError("Supabase verification failed for the saved Mini-App index.")
+
+
+def download_projects_index() -> list:
+    response = supabase_storage_request("GET", "metadata/projects.json")
+    payload = response.json()
+    if not isinstance(payload, list):
+        raise ValueError("The Supabase Mini-App index has an invalid format.")
+    return payload
+
+
 USER_WEB_PROJECTS = {}
+SITE_REQUEST_RATE_LIMIT = {}
+COINGECKO_COIN_CATALOGUE = []
+COINGECKO_CATALOGUE_FETCHED_AT = 0
 
 STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME = range(5)
 
@@ -50,6 +176,8 @@ DYNAMIC_CONFIG = {
 
 telethon_client_one = None
 tg_app_global = None
+discord_bot_global = None
+discord_task = None
 
 TICKER_MAP = {
     "usdt": "tether", "btc": "bitcoin", "eth": "ethereum",
@@ -58,10 +186,19 @@ TICKER_MAP = {
 }
 
 THEME_PALETTES = {
-    "emerald": {"accent": "emerald", "hex": "16, 185, 129"},
-    "blue":    {"accent": "sky",     "hex": "14, 165, 233"},
-    "purple":  {"accent": "purple",  "hex": "168, 85, 247"},
-    "gold":    {"accent": "amber",   "hex": "245, 158, 11"},
+    "emerald": {"label": "Emerald", "hex": "#10b981"},
+    "blue": {"label": "Ocean Blue", "hex": "#0ea5e9"},
+    "purple": {"label": "Royal Purple", "hex": "#a855f7"},
+    "gold": {"label": "Luxury Gold", "hex": "#f59e0b"},
+    "rose": {"label": "Rose", "hex": "#f43f5e"},
+    "red": {"label": "Crimson", "hex": "#ef4444"},
+    "orange": {"label": "Sunset Orange", "hex": "#f97316"},
+    "yellow": {"label": "Solar Yellow", "hex": "#eab308"},
+    "teal": {"label": "Teal", "hex": "#14b8a6"},
+    "cyan": {"label": "Electric Cyan", "hex": "#06b6d4"},
+    "indigo": {"label": "Indigo", "hex": "#6366f1"},
+    "pink": {"label": "Pink", "hex": "#ec4899"},
+    "slate": {"label": "Slate", "hex": "#64748b"},
 }
 
 @asynccontextmanager
@@ -84,14 +221,28 @@ async def lifespan(app: FastAPI):
         )
 
         tg_app_global.add_handler(build_conv)
+        # Keep /cancel available even if the conversation state is missing or stale.
+        tg_app_global.add_handler(CommandHandler(["cancel", "CANCEL"], build_cancel))
+        # Route inline-keyboard callbacks globally. ConversationHandler can otherwise
+        # swallow callback updates when its current state is out of sync.
+        tg_app_global.add_handler(CallbackQueryHandler(crypto_coin_callback, pattern=r"^cc:"))
+        tg_app_global.add_handler(MessageHandler(filters.StatusUpdate.WEB_APP_DATA, handle_webapp_order))
         tg_app_global.add_handler(CommandHandler(["help", "HELP"], tg_help))
         tg_app_global.add_handler(CommandHandler(["crypto", "CRYPTO"], tg_crypto))
+        tg_app_global.add_handler(CommandHandler(["myapps", "MYAPPS"], tg_myapps))
+        tg_app_global.add_handler(CommandHandler(["edit", "EDIT"], tg_edit))
+        tg_app_global.add_handler(CallbackQueryHandler(tg_edit_callback, pattern=r"^edit(f)?:"))
+        tg_app_global.add_handler(CallbackQueryHandler(tg_edit_preview_callback, pattern=r'^editpreview:'))
+        tg_app_global.add_handler(CallbackQueryHandler(tg_app_dashboard_callback, pattern="^appdash:"))
+        tg_app_global.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, tg_edit_value))
 
         await tg_app_global.initialize()
         await tg_app_global.start()
 
         tg_menu = [
             BotCommand("build", "Interactive Mini-App Builder"),
+            BotCommand("myapps", "View your saved Mini-Apps"),
+            BotCommand("edit", "Update an existing Mini-App"),
             BotCommand("cancel", "Cancel Current Build"),
             BotCommand("crypto", "Crypto Price Lookup"),
             BotCommand("help", "Show Commands"),
@@ -99,18 +250,51 @@ async def lifespan(app: FastAPI):
         await tg_app_global.bot.set_my_commands(tg_menu)
         await tg_app_global.updater.start_polling(drop_pending_updates=True)
 
+    # Optional Discord companion. It shares this service process; on Render Free,
+    # the web service may sleep, so Discord availability is not guaranteed.
+    global discord_bot_global, discord_task
+    discord_token = os.getenv("DISCORD_BOT_TOKEN", "").strip()
+    if discord_token:
+        import bot_core as bot_core_module
+
+        discord_bot_global = bot_core_module.discord_bot
+
+        # Cloud-hosted services have no access to the owner's local desktop.
+        # Remove commands that inspect/control the host machine.
+        for command_name in (
+            "run", "shot", "cam", "inspect", "download",
+            "specs", "uptime", "processes",
+        ):
+            discord_bot_global.remove_command(command_name)
+
+        discord_task = asyncio.create_task(discord_bot_global.start(discord_token))
+        print("[+] Discord companion startup requested.")
+
     session_one = os.getenv("SESSION_STRING_ONE", "").strip()
-    if session_one:
+    if session_one and not telegram_session_credentials_configured():
+        print("[!] SESSION_STRING_ONE is set but TELEGRAM_API_ID or TELEGRAM_API_HASH is missing/invalid. Skipping the auto-claimer.")
+    elif session_one:
         try:
             telethon_client_one = TelegramClient(StringSession(session_one), TELEGRAM_API_ID, TELEGRAM_API_HASH)
-            await telethon_client_one.start()
-            asyncio.create_task(auto_claimer_loop(telethon_client_one, "Account-1"))
+            await telethon_client_one.connect()
+            if await telethon_client_one.is_user_authorized():
+                asyncio.create_task(auto_claimer_loop(telethon_client_one, "Account-1"))
+            else:
+                print("[!] Account-1 session is not authorized. Skipping auto-claimer; no interactive login will be attempted.")
+                await telethon_client_one.disconnect()
         except Exception as e:
             print(f"[!] Failed Account-1: {e}")
 
     print("[+] Cloud Bot & Interactive Builder started.")
     yield
 
+    if discord_bot_global and not discord_bot_global.is_closed():
+        await discord_bot_global.close()
+    if discord_task:
+        try:
+            await discord_task
+        except Exception as e:
+            print(f"[!] Discord companion stopped: {e}")
     if tg_app_global:
         await tg_app_global.updater.stop()
         await tg_app_global.stop()
@@ -128,133 +312,453 @@ async def serve_generated_app(site_id: str):
     file_path = os.path.join(GENERATED_SITES_DIR, f"{safe_id}.html")
     if os.path.exists(file_path):
         return FileResponse(file_path, media_type="text/html")
-    raise HTTPException(status_code=404, detail="Generated Web App not found or expired.")
+    try:
+        restored_path = await asyncio.to_thread(ensure_site_file_available, safe_id)
+        return FileResponse(restored_path, media_type="text/html")
+    except Exception as exc:
+        print(f"[!] Could not restore Mini-App {safe_id} from Supabase: {exc}")
+        raise HTTPException(status_code=404, detail="Generated Web App not found in local storage or Supabase.")
+
+def get_active_edit_preview(token: str):
+    draft = EDIT_PREVIEW_DRAFTS.get(token)
+    if not draft or draft.get("expires_at", 0) < time.time():
+        EDIT_PREVIEW_DRAFTS.pop(token, None)
+        raise HTTPException(status_code=404, detail="This preview has expired. Please create a new preview from /edit.")
+    return draft
+
+
+@api_app.get("/preview/{token}", response_class=HTMLResponse)
+async def serve_edit_preview(token: str):
+    get_active_edit_preview(token)
+    page = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Website preview</title><style>
+*{box-sizing:border-box}body{margin:0;background:#eef1ef;color:#17201d;font-family:Inter,system-ui,sans-serif}.bar{position:sticky;top:0;z-index:2;background:#fff;border-bottom:1px solid #dce3de;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.brand{font-weight:800}.controls{display:flex;gap:8px;flex-wrap:wrap}button{border:1px solid #d4ddd6;background:#fff;border-radius:9px;padding:9px 13px;font-weight:700;cursor:pointer}button[aria-pressed=true]{background:#17201d;color:#fff;border-color:#17201d}.stage{padding:22px 12px;display:flex;justify-content:center;min-height:calc(100vh - 58px)}iframe{display:block;width:100%;height:calc(100vh - 104px);min-height:600px;border:1px solid #d6ddd7;border-radius:14px;background:#fff;box-shadow:0 12px 40px #17201d18;transition:width .2s;max-width:100%}@media(max-width:600px){.stage{padding:10px 0}iframe{height:calc(100vh - 120px);border-radius:0}}</style></head><body><header class="bar"><div class="brand">Website preview</div><div class="controls" aria-label="Preview size"><button type="button" data-width="100%" aria-pressed="true">Desktop</button><button type="button" data-width="768px" aria-pressed="false">Tablet</button><button type="button" data-width="390px" aria-pressed="false">Mobile</button></div></header><main class="stage"><iframe title="Responsive website preview" src="/preview-content/""" + token + """"></iframe></main><script>const frame=document.querySelector('iframe');document.querySelectorAll('[data-width]').forEach(button=>button.addEventListener('click',()=>{frame.style.width=button.dataset.width;document.querySelectorAll('[data-width]').forEach(item=>item.setAttribute('aria-pressed',String(item===button)));}));</script></body></html>"""
+    return HTMLResponse(page)
+
+
+@api_app.get("/preview-content/{token}", response_class=HTMLResponse)
+async def serve_edit_preview_content(token: str):
+    draft = get_active_edit_preview(token)
+    return HTMLResponse(draft["html"])
+
 
 @api_app.get("/api/mining-status")
 async def get_mining_status():
-    return {"status": "online", "accounts": MINING_STATUS_STORE}
+    # This endpoint is public; never expose private account names or bot replies.
+    return {"status": "online"}
+
+
+@api_app.post("/api/site-request")
+async def submit_site_request(payload: dict, request: Request):
+    """Receive website requests submitted from an external browser and forward them to the owner."""
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Invalid website request.")
+
+    if not TELEGRAM_OWNER_IDS or tg_app_global is None:
+        raise HTTPException(status_code=503, detail="Website request delivery is not configured.")
+
+    now = time.time()
+    client_ip = request.client.host if request.client else "unknown"
+    # Periodically prune inactive clients so this in-memory limiter stays bounded.
+    if len(SITE_REQUEST_RATE_LIMIT) > 1000:
+        SITE_REQUEST_RATE_LIMIT.clear()
+    recent = [stamp for stamp in SITE_REQUEST_RATE_LIMIT.get(client_ip, []) if now - stamp < 600]
+    if len(recent) >= 5:
+        raise HTTPException(status_code=429, detail="Too many requests. Please try again later.")
+    recent.append(now)
+    SITE_REQUEST_RATE_LIMIT[client_ip] = recent
+
+    customer = payload.get("customer") if isinstance(payload.get("customer"), dict) else {}
+    if not any(str(customer.get(key, "")).strip() for key in ("name", "contact")) and not payload.get("items"):
+        raise HTTPException(status_code=400, detail="Please include your name or contact details.")
+    request_type = str(payload.get("type", "contact_request")).replace("_", " ").title()[:60]
+    title = str(payload.get("title", payload.get("store", "Website")))[:100]
+    lines = [
+        "📩 NEW WEBSITE REQUEST",
+        f"Website: {title}",
+        f"Request: {request_type}",
+        "Source: External browser",
+        f"Name: {str(customer.get('name', 'Not provided'))[:100]}",
+        f"Contact: {str(customer.get('contact', 'Not provided'))[:120]}",
+        f"Preferred date/details: {str(customer.get('when', 'Not provided'))[:120]}",
+        f"Message: {str(customer.get('message', ''))[:500]}",
+    ]
+    if payload.get("item"):
+        lines.append(f"Selected: {str(payload.get('item'))[:150]}")
+    order_items = payload.get("items", [])
+    if isinstance(order_items, list):
+        lines.append("Items:")
+        for item in order_items[:30]:
+            if isinstance(item, dict):
+                try:
+                    quantity = max(1, min(int(item.get("quantity", 1)), 99))
+                except (TypeError, ValueError):
+                    quantity = 1
+                lines.append(f"• {quantity} × {str(item.get('name', 'Item'))[:100]} — {str(item.get('price', 'Price on request'))[:50]}")
+
+    sent = False
+    for owner_id in TELEGRAM_OWNER_IDS:
+        try:
+            await tg_app_global.bot.send_message(chat_id=int(owner_id), text="\n".join(lines))
+            sent = True
+        except Exception as exc:
+            print(f"[!] Could not forward external website request to owner {owner_id}: {exc}")
+    if not sent:
+        raise HTTPException(status_code=502, detail="We couldn't deliver your request right now.")
+    return {"ok": True}
+
+
+
+
+def render_storefront(data: dict) -> str:
+    return render_interactive_webapp(data)
+
 
 def render_interactive_webapp(data: dict) -> str:
-    app_type = data.get("type", "store")
-    title = data.get("title", "My Mini-App")
-    desc = data.get("desc", "Welcome to our Telegram Mini-App")
-    raw_items = data.get("items", "")
-    theme_key = data.get("theme", "emerald")
+    """Render a polished, responsive Mini-App with working Telegram actions."""
+    import html as html_lib
 
-    palette = THEME_PALETTES.get(theme_key, THEME_PALETTES["emerald"])
-    c = palette["accent"]
-    rgb = palette["hex"]
-    parsed_items = [x.strip() for x in raw_items.split(",") if x.strip()]
+    app_type = str(data.get("type", "store"))
+    title = str(data.get("title", "My Website"))[:100]
+    desc = str(data.get("desc", "A better experience starts here."))[:500]
+    raw_items = data.get("items", [])
+    if isinstance(raw_items, str):
+        raw_items = [x.strip() for x in raw_items.split(",") if x.strip()]
+    if not isinstance(raw_items, list):
+        raw_items = []
+    theme = data.get("theme", "emerald")
+    palette = THEME_PALETTES.get(theme, THEME_PALETTES["emerald"])
+    accent = str(data.get("theme_hex") or palette["hex"])
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", accent):
+        accent = palette["hex"]
 
-    if app_type == "store":
-        cards = []
-        if not parsed_items:
-            parsed_items = ["Featured Item 1 - $50", "Featured Item 2 - $75"]
-        for item in parsed_items:
-            if "-" in item:
-                name, price = [p.strip() for p in item.split("-", 1)]
-            elif ":" in item:
-                name, price = [p.strip() for p in item.split(":", 1)]
+    labels = {
+        "store": ("CURATED COLLECTION", "Find something you'll love.", "Shop the collection", "Explore pieces selected with care."),
+        "booking": ("BOOK WITH CONFIDENCE", "Make time for what matters.", "Our services", "Choose a service and send a booking request."),
+        "crypto": ("DIGITAL ASSET HUB", "Your crypto journey, made clearer.", "Explore digital assets", "Explore assets and useful market resources."),
+        "portfolio": ("SELECTED WORK & EXPERTISE", "Ideas brought to life.", "What I do", "Discover the work, skills and experience behind the brand."),
+        "agency": ("CREATIVE BUSINESS STUDIO", "Good ideas deserve great execution.", "Our services", "Explore our services and tell us what you need."),
+        "restaurant": ("FRESH FROM OUR KITCHEN", "Good food. Great moments.", "Our menu", "Explore the menu and send us your order enquiry."),
+        "real_estate": ("PROPERTY COLLECTION", "Find a place to call yours.", "Featured properties", "Explore available properties and request a viewing."),
+        "education": ("LEARN SOMETHING NEW", "Build skills for what comes next.", "Courses & programmes", "Explore learning options and request enrolment details."),
+        "events": ("EXPERIENCES WORTH SHARING", "Be part of something memorable.", "Upcoming experiences", "Explore events and request your place."),
+        "saas": ("TOOLS FOR BETTER WORK", "Work smarter. Move forward.", "Platform features", "Explore the platform and request early access."),
+        "fitness": ("YOUR WELLNESS JOURNEY", "Small steps. Stronger you.", "Plans & services", "Choose a plan or service and request a consultation."),
+        "blog": ("STORIES, IDEAS & INSIGHTS", "A fresh perspective starts here.", "Latest topics", "Explore the topics and stories we care about."),
+        "custom": ("MADE AROUND YOUR IDEA", "A digital experience built for you.", "Explore", str(data.get("custom_type", "Your idea"))[:120]),
+    }
+    eyebrow, headline, section_title, section_subtitle = labels.get(app_type, labels["custom"])
+    eyebrow = str(data.get("eyebrow") or eyebrow)[:100]
+    headline = str(data.get("headline") or headline)[:180]
+    section_title = str(data.get("section_title") or section_title)[:100]
+    section_subtitle = str(data.get("section_subtitle") or section_subtitle)[:240]
+    primary_cta = str(data.get("primary_cta") or "Explore now")[:40]
+    secondary_cta = str(data.get("secondary_cta") or "Discover more")[:40]
+    about_title = str(data.get("about_title") or title)[:100]
+    about_text = str(data.get("about_text") or (desc + " This space is designed to make discovering what we offer simple, clear and enjoyable. Reach out whenever you're ready to take the next step."))[:700]
+    safe_primary_cta = html_lib.escape(primary_cta)
+    safe_secondary_cta = html_lib.escape(secondary_cta)
+    safe_about_title = html_lib.escape(about_title)
+    safe_about_text = html_lib.escape(about_text)
+    safe_title = html_lib.escape(title)
+    safe_desc = html_lib.escape(desc)
+    safe_eyebrow = html_lib.escape(eyebrow)
+    safe_headline = html_lib.escape(headline)
+    safe_section = html_lib.escape(section_title)
+    safe_subtitle = html_lib.escape(section_subtitle)
+    items = []
+    for item in raw_items[:60]:
+        if isinstance(item, dict):
+            name = str(item.get("name", item.get("symbol", "Item")))[:100]
+            price = str(item.get("price", "Explore"))[:50]
+            symbol = str(item.get("symbol", ""))[:20]
+            asset_id = str(item.get("id", ""))[:100]
+        else:
+            raw = str(item)[:180]
+            if " - " in raw:
+                name, price = [part.strip() for part in raw.split(" - ", 1)]
+            elif ":" in raw:
+                name, price = [part.strip() for part in raw.split(":", 1)]
             else:
-                name, price = item, "$25.00"
-            cards.append(f"""
-            <div class="bg-gray-900 border border-{c}-500/30 rounded-xl p-3 text-left flex flex-col justify-between">
-                <div>
-                    <div class="text-xs text-white font-bold">{name}</div>
-                    <div class="text-{c}-400 text-xs font-semibold mt-1">{price}</div>
-                </div>
-                <button onclick="orderItem('{name}', '{price}')" class="mt-3 w-full py-1.5 bg-{c}-500 hover:bg-{c}-400 text-gray-950 font-bold rounded-lg text-xs transition">
-                    Order Now
-                </button>
-            </div>""")
-        body_section = f'<div class="grid grid-cols-2 gap-3">{"".join(cards)}</div>'
+                name, price = raw, ("View details" if app_type != "store" else "Price on request")
+            symbol, asset_id = "", ""
+        items.append({"name": name[:100], "price": price[:50], "symbol": symbol, "id": asset_id})
+    if not items:
+        fallback = {
+            "store": ["Featured collection", "Everyday essentials", "New arrivals"],
+            "booking": ["Consultation", "Standard service", "Premium service"],
+            "crypto": [{"name":"Bitcoin","symbol":"BTC","id":"bitcoin"},{"name":"Ethereum","symbol":"ETH","id":"ethereum"}],
+        }
+        items = [{"name": str(x.get("name")), "price": "Explore", "symbol": str(x.get("symbol","")), "id": str(x.get("id",""))} if isinstance(x,dict) else {"name":x,"price":"Price on request","symbol":"","id":""} for x in fallback.get(app_type, ["Featured service", "Personal consultation", "Get in touch"])]
+    # Free category-matched Unsplash photography; CSS gradients remain as a fallback.
+    photo_ids = {
+        "store": ["photo-1523275335684-37898b6baf30", "photo-1542291026-7eec264c27ff", "photo-1529139574466-a303027c1d8b"],
+        "restaurant": ["photo-1517248135467-4c7edcad34c4", "photo-1515003197210-e0cd7184f8b6", "photo-1546549032-9571cd6b27df"],
+        "real_estate": ["photo-1600607687939-ce8a6c25118c", "photo-1600585154340-be6161a56a0c", "photo-1600566753086-00f18fb6b3ea"],
+        "portfolio": ["photo-1498050108023-c5249f4df085", "photo-1522542550221-31fd19575a2d", "photo-1507238691740-187a5b1d37b8"],
+        "education": ["photo-1523050854058-8df90110c9f1", "photo-1503676260728-1c00da094a0b", "photo-1524995997946-a1c2e315a42f"],
+        "crypto": ["photo-1639762681485-074b7f938ba0", "photo-1640340434855-6084b1f4901d", "photo-1611974789855-9c2a0a7236a3"],
+        "saas": ["photo-1551288049-bebda4e38f71", "photo-1460925895917-afdab827c52f", "photo-1553877522-43269d4ea984"],
+        "fitness": ["photo-1534438327276-14e5300c3a48", "photo-1517836357463-d25dfeac3438", "photo-1518611012118-696072aa579a"],
+        "events": ["photo-1492684223066-81342ee5ff30", "photo-1506157786151-b8491531f063", "photo-1511795409834-ef04bbd61622"],
+        "agency": ["photo-1521737711867-e3b97375f902", "photo-1552664730-d307ca884978", "photo-1522071820081-009f0129c71c"],
+        "booking": ["photo-1516321318423-f06f85e504b3", "photo-1521737604893-d14cc237f11d", "photo-1497366754035-f200968a6e72"],
+        "blog": ["photo-1455390582262-044cdead277a", "photo-1499750310107-5fef28a66643", "photo-1456324504439-367cee3b3c32"],
+        "custom": ["photo-1497366811353-6870744d04b2", "photo-1497366216548-37526070297c", "photo-1524758631624-e2822e304c36"],
+    }
+    selected_photos = photo_ids.get(app_type, photo_ids["custom"])
+    default_image_urls = [
+        "https://images.unsplash.com/" + photo_id + "?auto=format&fit=crop&w=1200&q=85"
+        for photo_id in selected_photos
+    ]
+    custom_images = data.get("images")
+    image_urls = []
+    if isinstance(custom_images, list):
+        for image_url in custom_images[:3]:
+            try:
+                parsed_image = urlparse(str(image_url).strip())
+                if parsed_image.scheme == "https" and parsed_image.hostname and not parsed_image.username and not parsed_image.password:
+                    image_urls.append(str(image_url).strip()[:1000])
+            except Exception:
+                continue
+    if not image_urls:
+        image_urls = default_image_urls
+    config = json.dumps({"type": app_type, "title": title, "items": items, "images": image_urls}, ensure_ascii=False).replace("<", "\\u003c").replace("</", "<\\/")
+    cta = {"store":"Add to bag","booking":"Book now","restaurant":"Order enquiry","real_estate":"Request viewing","education":"Enquire now","events":"Reserve interest","fitness":"Choose plan","crypto":"View asset","portfolio":"Learn more","blog":"Read more","saas":"Explore feature","agency":"Request service"}.get(app_type,"Learn more")
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="{accent}"><title>{safe_title}</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{{--accent:{accent};--ink:#17201d;--muted:#69736e;--paper:#f6f7f4;--surface:#fff;--line:#e6eae6}}
+*{{box-sizing:border-box}}html{{scroll-behavior:smooth}}body{{margin:0;background:var(--paper);color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}}
+button,a{{font:inherit}}a{{color:inherit;text-decoration:none}}button{{cursor:pointer}}
+.announcement{{background:#17201d;color:#fff;text-align:center;padding:10px 16px;font-size:11px;letter-spacing:1.6px;text-transform:uppercase}}
+header{{background:#ffffffed;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:4;backdrop-filter:blur(14px)}}
+.nav{{max-width:1160px;margin:auto;padding:17px 24px;display:flex;align-items:center;justify-content:space-between;gap:20px}}
+.brand{{font-size:20px;font-weight:850;letter-spacing:-.7px}}.brand-mark{{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--accent);margin-right:9px}}
+.navlinks{{display:flex;gap:25px;font-size:12px;font-weight:700;color:#59635e}}.navlinks a:hover{{color:var(--accent)}}
+.nav-cta,.primary{{border:0;background:var(--accent);color:#fff;padding:12px 18px;border-radius:999px;font-weight:800;font-size:12px;box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 22%,transparent)}}
+.hero{{max-width:1160px;margin:auto;padding:76px 24px 58px;display:grid;grid-template-columns:1.05fr .95fr;gap:42px;align-items:center}}
+.eyebrow{{color:var(--accent);font-size:11px;letter-spacing:2px;font-weight:900;text-transform:uppercase}}
+h1{{font-size:clamp(42px,6.4vw,76px);line-height:1.02;letter-spacing:-3px;margin:17px 0 20px;max-width:700px}}
+.hero-copy{{color:var(--muted);font-size:16px;line-height:1.85;max-width:510px}}
+.hero-actions{{display:flex;gap:12px;flex-wrap:wrap;margin-top:28px}}.secondary{{display:inline-flex;align-items:center;justify-content:center;border:1px solid #dce2dc;padding:12px 18px;border-radius:999px;font-size:12px;font-weight:800;background:white}}
+.hero-art{{min-height:360px;border-radius:28px;position:relative;overflow:hidden;background:radial-gradient(circle at 72% 25%,#fff 0,transparent 30%),linear-gradient(140deg,color-mix(in srgb,var(--accent) 18%,#fff),#dfe7e0 54%,#cbd6cd);box-shadow:0 24px 60px #17201d12}}
+.hero-photo{{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.88;z-index:0}}
+.hero-art:has(.hero-photo:not([src])){{background:linear-gradient(140deg,color-mix(in srgb,var(--accent) 24%,#fff),#dfe7e0 54%,#cbd6cd)}}
+.hero-art-label{{text-shadow:0 1px 16px #ffffffaa;background:#ffffffa8;padding:12px 16px;border-radius:14px;backdrop-filter:blur(8px)}}
+.card-art{{position:relative;overflow:hidden}}
+.card-photo{{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}}
+.card-art.has-photo{{background:#e9eee9}}
+.card-art.has-photo:before{{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 45%,#101a1680);z-index:1}}
 
-    elif app_type == "crypto":
-        if not parsed_items:
-            parsed_items = ["BTC", "ETH", "SOL"]
-        rows = []
-        for coin in parsed_items:
-            sym = coin.upper()
-            rows.append(f"""
-            <div class="bg-gray-900 border border-{c}-500/30 rounded-xl p-3.5 flex justify-between items-center">
-                <div class="text-left">
-                    <div class="text-sm font-bold text-white">{sym} / USDT</div>
-                    <div class="text-[11px] text-gray-400">24h Staking Pool</div>
-                </div>
-                <div class="text-right">
-                    <div class="text-sm font-bold text-{c}-400">APR 18.5%</div>
-                    <button onclick="alert('Staked {sym}!')" class="mt-1 px-3 py-1 bg-{c}-500 text-gray-950 font-bold rounded text-[11px]">Stake</button>
-                </div>
-            </div>""")
-        body_section = f'<div class="space-y-2.5">{"".join(rows)}</div>'
+.hero-art:before,.hero-art:after{{content:"";position:absolute;border:1px solid #ffffffb0;border-radius:50%;width:300px;height:300px;right:-35px;top:35px}}
+.hero-art:after{{width:210px;height:210px;right:55px;top:80px}}
+.hero-art-label{{position:absolute;left:30px;bottom:28px;z-index:1;font-size:clamp(23px,3vw,38px);font-weight:900;letter-spacing:-1.5px;max-width:75%;color:#26342d}}
+.trust{{max-width:1160px;margin:0 auto;padding:0 24px 38px;display:grid;grid-template-columns:repeat(3,1fr);gap:12px}}
+.trust div{{background:#fff;border:1px solid var(--line);border-radius:15px;padding:17px;font-size:12px;font-weight:800}}.trust span{{display:block;color:var(--muted);font-weight:500;margin-top:5px;line-height:1.5}}
+.section{{max-width:1160px;margin:auto;padding:36px 24px 82px}}.section-head{{display:flex;align-items:end;justify-content:space-between;gap:18px;margin-bottom:26px}}
+h2{{font-size:clamp(28px,4vw,40px);letter-spacing:-1.5px;margin:0}}.section-sub{{color:var(--muted);font-size:13px;margin-top:8px;line-height:1.6}}
+.listing-tools{{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:22px 0 18px}}.listing-controls{{display:flex;align-items:center;gap:10px;flex:1;flex-wrap:wrap}}.listing-search,.listing-sort{{border:1px solid var(--line);border-radius:12px;padding:13px 15px;background:white;color:var(--ink);font:inherit;outline:none;transition:border-color .2s,box-shadow .2s}}.listing-search{{width:min(420px,100%);flex:1}}.listing-sort{{min-width:145px;cursor:pointer}}.listing-search:focus,.listing-sort:focus{{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent)}}.listing-count{{font-size:12px;color:var(--muted);white-space:nowrap}}.empty-results{{display:none;padding:35px 20px;text-align:center;border:1px dashed var(--line);border-radius:16px;color:var(--muted);grid-column:1/-1}}.empty-results.show{{display:block}}
+.grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}}
+.card{{background:var(--surface);border:1px solid var(--line);border-radius:20px;overflow:hidden;box-shadow:0 8px 26px #17201d08;display:flex;flex-direction:column;transition:transform .2s,box-shadow .2s}}
+.card:hover{{transform:translateY(-4px);box-shadow:0 18px 40px #17201d12}}
+.card-art{{height:155px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 20%,white),#e9eee9);display:flex;align-items:center;justify-content:center;color:var(--accent);font-size:40px;font-weight:900}}
+.card-body{{padding:19px;display:flex;flex-direction:column;flex:1}}.card h3{{font-size:17px;letter-spacing:-.4px;margin:0 0 8px}}.card p{{font-size:12px;color:var(--muted);line-height:1.65;margin:0 0 18px;flex:1}}
+.card-foot{{display:flex;align-items:center;justify-content:space-between;gap:12px}}.price{{font-size:12px;font-weight:850}}.item-btn{{border:0;background:#17201d;color:#fff;padding:10px 14px;border-radius:999px;font-size:11px;font-weight:850}}
+.about{{max-width:1160px;margin:0 auto 70px;padding:0 24px}}.about-inner{{background:#17201d;color:#fff;border-radius:24px;padding:32px;display:grid;grid-template-columns:1fr auto;gap:25px;align-items:center}}
+.about p{{color:#c3cec6;line-height:1.7;font-size:13px;max-width:700px}}.about .primary{{white-space:nowrap}}
+footer{{background:#121a16;color:white;padding:35px 24px}}.footer-inner{{max-width:1160px;margin:auto;display:flex;justify-content:space-between;gap:20px;align-items:center}}footer p{{color:#aeb9b1;font-size:12px;line-height:1.7;max-width:580px}}
+.overlay{{display:none;position:fixed;inset:0;background:#0008;z-index:8}}.overlay.open{{display:block}}.drawer{{position:fixed;right:0;top:0;height:100%;width:min(440px,100%);background:white;z-index:9;padding:25px;transform:translateX(105%);transition:transform .25s;overflow:auto}}.drawer.open{{transform:translateX(0)}}
+.drawer-head{{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:18px}}.drawer h3{{font-size:26px;margin:0}}.close{{border:0;background:none;font-size:26px}}
+.cart-line{{display:flex;justify-content:space-between;gap:10px;padding:16px 0;border-bottom:1px solid var(--line)}}.qty{{display:flex;align-items:center;gap:9px;margin-top:10px;flex-wrap:wrap}}.qty button{{border:1px solid var(--line);background:white;color:var(--ink);min-width:32px;height:32px;padding:0 9px;border-radius:9px;font-weight:800;cursor:pointer;transition:background .2s,border-color .2s}}.qty button:hover{{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,white)}}.qty button:disabled{{opacity:.55;cursor:not-allowed}}.qty span{{min-width:20px;text-align:center;font-weight:800;font-variant-numeric:tabular-nums}}.qty .secondary{{font-size:11px;font-weight:700;padding:0 10px;color:var(--muted)}}.checkout:disabled{{cursor:not-allowed;opacity:.55}}.checkout[aria-busy="true"]{{opacity:.75;cursor:wait}}
+.total{{display:flex;justify-content:space-between;font-weight:900;padding:20px 0}}.checkout{{width:100%;border:0;background:var(--accent);color:white;padding:15px;border-radius:12px;font-weight:900}}
+.modal{{display:none;position:fixed;inset:0;background:#0009;z-index:12;align-items:center;justify-content:center;padding:18px}}.modal.open{{display:flex}}.modal-card{{background:#fff;border-radius:20px;padding:24px;width:min(460px,100%);max-height:90vh;overflow:auto}}.detail-modal{{display:none;position:fixed;inset:0;background:#0009;z-index:13;align-items:center;justify-content:center;padding:18px}}.detail-modal.open{{display:flex}}.detail-card{{position:relative;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:22px;padding:30px;width:min(500px,100%);max-height:90vh;overflow:auto;box-shadow:0 24px 80px #0003}}.detail-close{{position:absolute;right:18px;top:12px;color:var(--ink)}}.detail-card h3{{font-size:28px;letter-spacing:-.8px;margin:12px 0}}.detail-card p{{font-size:14px;color:var(--muted);line-height:1.8;margin:16px 0 24px}}.detail-price{{font-size:16px;font-weight:850;color:var(--accent);margin-top:14px}}.modal-card p{{font-size:13px;color:var(--muted);line-height:1.6}}.field{{display:grid;gap:6px;margin:13px 0;font-size:12px;font-weight:800}}.field input,.field textarea,.field select{{width:100%;border:1px solid var(--line);border-radius:10px;padding:12px;font:inherit;font-weight:500}}.field textarea{{min-height:85px;resize:vertical}}
+.toast{{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:20;background:#17201d;color:white;padding:12px 18px;border-radius:999px;font-size:12px;max-width:90%;display:none}}.toast.show{{display:block}}
+@media(max-width:760px){{.nav{{padding:15px 18px}}.navlinks{{display:none}}.hero{{grid-template-columns:1fr;padding:48px 20px 35px;gap:25px}}.hero-art{{min-height:220px}}.trust{{padding:0 20px 20px;grid-template-columns:1fr}}.section{{padding:25px 20px 55px}}.listing-tools{{align-items:stretch;flex-direction:column;gap:8px}}.listing-controls{{width:100%;flex-direction:column;align-items:stretch}}.listing-search,.listing-sort{{width:100%}}.grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}.card-art{{height:125px}}.card-body{{padding:14px}}.card-foot{{align-items:flex-start;flex-direction:column}}.item-btn{{width:100%}}.about{{padding:0 20px;margin-bottom:45px}}.about-inner{{grid-template-columns:1fr;padding:24px}}.footer-inner{{align-items:flex-start;flex-direction:column}}}}
+@media(max-width:420px){{.grid{{grid-template-columns:1fr}}h1{{letter-spacing:-2px}}.nav-cta{{padding:10px 13px}}}}
 
-    elif app_type == "booking":
-        if not parsed_items:
-            parsed_items = ["Standard Session - $30", "VIP Consultation - $80"]
-        rows = []
-        for srv in parsed_items:
-            if "-" in srv:
-                name, price = [p.strip() for p in srv.split("-", 1)]
-            else:
-                name, price = srv, "Book Slot"
-            rows.append(f"""
-            <div class="bg-gray-900 border border-{c}-500/30 rounded-xl p-3.5 flex justify-between items-center">
-                <div class="text-left">
-                    <div class="text-xs font-bold text-white">{name}</div>
-                    <div class="text-[11px] text-{c}-400">{price}</div>
-                </div>
-                <button onclick="orderItem('{name}', '{price}')" class="px-3 py-1.5 bg-{c}-500 text-gray-950 font-bold rounded-lg text-xs">
-                    Book
-                </button>
-            </div>""")
-        body_section = f'<div class="space-y-2.5">{"".join(rows)}</div>'
+/* Phase 1 visual design system: distinct art direction by website category */
+:root{{--radius-card:22px;--shadow-soft:0 16px 42px #17201d0d}}
+body{{letter-spacing:-.01em}}
+::selection{{background:color-mix(in srgb,var(--accent) 24%,white);color:var(--ink)}}
+:focus-visible{{outline:3px solid color-mix(in srgb,var(--accent) 65%,white);outline-offset:3px}}
+.hero{{min-height:510px}}
+.hero-art{{isolation:isolate;transition:transform .35s ease,box-shadow .35s ease}}
+.hero-art:hover{{transform:translateY(-3px);box-shadow:0 30px 70px #17201d18}}
+.hero-art:before{{z-index:-1;box-shadow:0 0 0 28px #ffffff20,0 0 0 58px #ffffff12}}
+.card{{border-radius:var(--radius-card);box-shadow:var(--shadow-soft)}}
+.card-art{{position:relative;overflow:hidden}}
+.card-art:after{{content:"";width:112px;height:112px;border:1px solid #ffffff99;border-radius:32px;position:absolute;right:-25px;bottom:-55px;transform:rotate(28deg)}}
+.card:nth-child(3n+2) .card-art:after{{transform:rotate(48deg);border-radius:50%}}
+.card:nth-child(3n) .card-art:after{{transform:rotate(-18deg);border-radius:18px}}
+.section{{padding-top:54px}}
+.section-head{{padding-bottom:4px}}
+.about-inner{{position:relative;overflow:hidden}}
+.about-inner:after{{content:"";position:absolute;width:230px;height:230px;border:1px solid #ffffff20;border-radius:50%;right:8%;top:-145px;pointer-events:none}}
+.primary,.nav-cta,.item-btn,.checkout{{transition:transform .18s ease,filter .18s ease,box-shadow .18s ease}}
+.primary:hover,.nav-cta:hover,.item-btn:hover,.checkout:hover{{filter:brightness(1.06);transform:translateY(-2px)}}
+.secondary:hover{{border-color:var(--accent);color:var(--accent)}}
+.card{{animation:card-rise .55s both;animation-delay:calc(var(--card-index,0)*55ms)}}
+@keyframes card-rise{{from{{opacity:0;transform:translateY(12px)}}to{{opacity:1;transform:translateY(0)}}}}
+/* Store: editorial product studio */
+body[data-site-type="store"] .hero-art{{background:radial-gradient(ellipse at 72% 24%,#fff 0 8%,transparent 38%),linear-gradient(135deg,color-mix(in srgb,var(--accent) 28%,#fff),#f2eee7 58%,#d9e0d8)}}
+body[data-site-type="store"] .card-art{{background:linear-gradient(145deg,color-mix(in srgb,var(--accent) 24%,#fff),#f4f0e9)}}
+/* Restaurant: warm hospitality palette */
+body[data-site-type="restaurant"]{{--paper:#faf5ef;--ink:#30251f;--muted:#78675d;--line:#eee2d7}}
+body[data-site-type="restaurant"] .announcement,body[data-site-type="restaurant"] .about-inner,body[data-site-type="restaurant"] footer{{background:#30251f}}
+body[data-site-type="restaurant"] .hero-art{{background:radial-gradient(circle at 72% 30%,#fff9e9 0 9%,transparent 34%),linear-gradient(135deg,#e9c9a4,#bd7958 58%,#6f4939)}}
+body[data-site-type="restaurant"] .card-art{{background:linear-gradient(145deg,#f1dfc9,#d6a47c)}}
+/* Crypto: confident dark technology look */
+body[data-site-type="crypto"]{{--paper:#0c1422;--ink:#f2f6ff;--muted:#aab6ca;--surface:#131f32;--line:#26364c}}
+body[data-site-type="crypto"] header{{background:#101b2bed;border-color:#26364c}}
+body[data-site-type="crypto"] .navlinks{{color:#bdc9dc}}
+body[data-site-type="crypto"] .secondary{{background:#17263b;color:#f2f6ff;border-color:#34445b}}
+body[data-site-type="crypto"] .hero-art{{background:radial-gradient(circle at 50% 45%,color-mix(in srgb,var(--accent) 42%,#13233c),transparent 45%),linear-gradient(145deg,#172a46,#0d1728)}}
+body[data-site-type="crypto"] .card-art{{background:linear-gradient(145deg,#1c3555,#142239)}}
+body[data-site-type="crypto"] .about-inner{{background:#172a46}}
+body[data-site-type="crypto"] .announcement,body[data-site-type="crypto"] footer{{background:#080f1b}}
+/* Real estate: architectural, calm and spacious */
+body[data-site-type="real_estate"] .hero{{padding-top:88px;padding-bottom:72px}}
+body[data-site-type="real_estate"] .hero-art{{min-height:410px;border-radius:8px;background:linear-gradient(125deg,#e7e1d6,#c6b9a5 52%,#8f9a8c)}}
+body[data-site-type="real_estate"] .card{{border-radius:10px}}
+body[data-site-type="real_estate"] .card-art{{height:190px;background:linear-gradient(145deg,#e9e3d9,#c9c1b3)}}
+/* Portfolio: expressive creative studio */
+body[data-site-type="portfolio"] .hero-art{{background:radial-gradient(circle at 25% 25%,#fff 0 7%,transparent 28%),linear-gradient(135deg,color-mix(in srgb,var(--accent) 36%,#fff),#d9d4ec 52%,#f1d8c9)}}
+body[data-site-type="portfolio"] .card:nth-child(odd){{transform:translateY(5px)}}
+body[data-site-type="portfolio"] .card-art{{background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 25%,#fff),#e9e4f1)}}
+/* SaaS and education: crisp product-led layouts */
+body[data-site-type="saas"] .hero-art,body[data-site-type="education"] .hero-art{{background:linear-gradient(145deg,color-mix(in srgb,var(--accent) 22%,#fff),#e7edf5 55%,#d5e3e0)}}
+body[data-site-type="saas"] .card,body[data-site-type="education"] .card{{border-radius:16px}}
+body[data-site-type="saas"] .card-art,body[data-site-type="education"] .card-art{{background:linear-gradient(145deg,color-mix(in srgb,var(--accent) 18%,#fff),#e8eef4)}}
+/* Booking, agency, events and fitness: energetic but uncluttered */
+body[data-site-type="booking"] .hero-art,body[data-site-type="agency"] .hero-art,body[data-site-type="events"] .hero-art,body[data-site-type="fitness"] .hero-art{{background:radial-gradient(circle at 75% 22%,#fff 0 8%,transparent 30%),linear-gradient(135deg,color-mix(in srgb,var(--accent) 30%,#fff),#e8e9e3 58%,#d4ddd5)}}
+@media(max-width:760px){{.hero{{min-height:0}}.hero-art{{min-height:245px}}.section{{padding-top:34px}}}}
+@media(prefers-reduced-motion:reduce){{*,*::before,*::after{{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}}}
 
-    else:
-        if not parsed_items:
-            parsed_items = ["Fast Delivery", "24/7 Support", "Verified Quality"]
-        badges = "".join([
-            f'<div class="bg-gray-900 border border-{c}-500/30 rounded-xl p-3 text-left text-xs text-white">✦ {feat}</div>'
-            for feat in parsed_items
-        ])
-        body_section = f"""
-        <div class="space-y-2">{badges}</div>
-        <button onclick="alert('Contact request sent!')" class="w-full py-3 bg-{c}-500/20 border border-{c}-500 text-{c}-300 font-bold rounded-xl text-xs uppercase tracking-wider">
-            Get In Touch
-        </button>"""
+/* Phase 3: category-specific page composition */
+body[data-site-type="restaurant"] .grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}}
+body[data-site-type="restaurant"] .card{{display:grid;grid-template-columns:38% 1fr;min-height:190px}}
+body[data-site-type="restaurant"] .card-art{{height:100%;min-height:190px}}
+body[data-site-type="restaurant"] .card-body{{justify-content:center}}
+body[data-site-type="real_estate"] .grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}}
+body[data-site-type="real_estate"] .card-art{{height:230px}}
+body[data-site-type="real_estate"] .card-body{{padding:23px}}
+body[data-site-type="portfolio"] .grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}}
+body[data-site-type="portfolio"] .card:nth-child(4n+1){{grid-row:span 2}}
+body[data-site-type="portfolio"] .card:nth-child(4n+1) .card-art{{height:100%;min-height:330px}}
+body[data-site-type="portfolio"] .card:not(:nth-child(4n+1)) .card-art{{height:155px}}
+body[data-site-type="education"] .grid,body[data-site-type="saas"] .grid{{grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}}
+body[data-site-type="education"] .card,body[data-site-type="saas"] .card{{border-top:3px solid var(--accent)}}
+body[data-site-type="education"] .card-art,body[data-site-type="saas"] .card-art{{height:125px}}
+body[data-site-type="events"] .grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}}
+body[data-site-type="events"] .card{{display:grid;grid-template-columns:42% 1fr}}
+body[data-site-type="events"] .card-art{{height:100%;min-height:205px}}
+body[data-site-type="fitness"] .grid{{grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}}
+body[data-site-type="fitness"] .card{{border-radius:26px}}
+body[data-site-type="fitness"] .card:nth-child(2){{outline:2px solid var(--accent);outline-offset:3px}}
+body[data-site-type="booking"] .grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}}
+body[data-site-type="booking"] .card{{display:grid;grid-template-columns:105px 1fr;min-height:150px}}
+body[data-site-type="booking"] .card-art{{height:100%;min-height:150px}}
+body[data-site-type="booking"] .card-body{{padding:16px}}
+body[data-site-type="agency"] .grid{{grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}}
+body[data-site-type="agency"] .card{{border-radius:8px;box-shadow:none}}
+body[data-site-type="agency"] .card-art{{height:115px}}
+body[data-site-type="blog"] .grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}}
+body[data-site-type="blog"] .card{{border:0;border-radius:4px;box-shadow:none;background:transparent}}
+body[data-site-type="blog"] .card-art{{height:220px;border-radius:4px}}
+body[data-site-type="blog"] .card-body{{padding:16px 0}}
+body[data-site-type="crypto"] .grid{{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}}
+body[data-site-type="crypto"] .card{{border-radius:14px}}
+body[data-site-type="crypto"] .card-art{{height:100px}}
+body[data-site-type="store"] .grid{{grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}}
+body[data-site-type="store"] .card-art{{height:205px}}
+body[data-site-type="custom"] .card:nth-child(even){{transform:translateY(12px)}}
+@media(max-width:760px){{
+ body[data-site-type="restaurant"] .grid,body[data-site-type="real_estate"] .grid,body[data-site-type="portfolio"] .grid,body[data-site-type="events"] .grid,body[data-site-type="blog"] .grid{{grid-template-columns:1fr}}
+ body[data-site-type="restaurant"] .card,body[data-site-type="events"] .card{{grid-template-columns:36% 1fr}}
+ body[data-site-type="portfolio"] .card:nth-child(4n+1){{grid-row:auto}}
+ body[data-site-type="portfolio"] .card:nth-child(4n+1) .card-art{{height:190px;min-height:190px}}
+ body[data-site-type="education"] .grid,body[data-site-type="saas"] .grid,body[data-site-type="fitness"] .grid,body[data-site-type="agency"] .grid{{grid-template-columns:repeat(2,minmax(0,1fr))}}
+ body[data-site-type="booking"] .grid{{grid-template-columns:1fr}}
+ body[data-site-type="crypto"] .grid,body[data-site-type="store"] .grid{{grid-template-columns:repeat(2,minmax(0,1fr))}}
+}}
+@media(max-width:420px){{
+ body[data-site-type="restaurant"] .card,body[data-site-type="events"] .card,body[data-site-type="booking"] .card{{grid-template-columns:1fr}}
+ body[data-site-type="restaurant"] .card-art,body[data-site-type="events"] .card-art,body[data-site-type="booking"] .card-art{{height:145px;min-height:145px}}
+ body[data-site-type="education"] .grid,body[data-site-type="saas"] .grid,body[data-site-type="fitness"] .grid,body[data-site-type="agency"] .grid,body[data-site-type="crypto"] .grid,body[data-site-type="store"] .grid{{grid-template-columns:1fr}}
+}}
 
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{title}</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <style>.app-glow {{ box-shadow: 0 0 22px rgba({rgb}, 0.18); }}</style>
-</head>
-<body class="bg-gray-950 text-{c}-400 min-h-screen font-sans p-4 flex flex-col items-center justify-between">
-    <div class="max-w-md w-full space-y-4">
-        <div class="bg-gray-900 border border-{c}-500/30 rounded-2xl p-4 app-glow flex justify-between items-center text-left">
-            <div>
-                <h1 class="text-lg font-bold text-white tracking-tight">{title}</h1>
-                <p class="text-xs text-gray-400 mt-0.5">{desc}</p>
-            </div>
-            <span class="bg-{c}-500/10 border border-{c}-500/40 px-2.5 py-1 rounded-full text-[11px] text-{c}-400 font-bold">LIVE</span>
-        </div>
-        {body_section}
-    </div>
-    <div class="max-w-md w-full mt-6">
-        <button onclick="Telegram.WebApp.close()" class="w-full py-3 bg-{c}-500 hover:bg-{c}-400 text-gray-950 font-bold rounded-xl transition uppercase tracking-wider text-xs">
-            Close Mini-App
-        </button>
-    </div>
-    <script>
-        const tg = window.Telegram?.WebApp;
-        if (tg) {{ tg.ready(); tg.expand(); }}
-        function orderItem(name, price) {{ alert("✅ Selected: " + name + " (" + price + ")"); }}
-    </script>
-</body>
-</html>"""
+</style></head><body data-site-type="{app_type}">
+<div class="announcement">A considered experience, made around you</div>
+<header><nav class="nav"><a class="brand" href="#home"><span class="brand-mark"></span>{safe_title}</a><div class="navlinks"><a href="#home">Home</a><a href="#offerings">{safe_section}</a><a href="#about">About</a><a href="#contact">Contact</a></div><button class="nav-cta" id="navAction">{'View bag' if app_type == 'store' else 'Get started'}</button></nav></header>
+<main id="home"><section class="hero"><div><div class="eyebrow">{safe_eyebrow}</div><h1>{safe_headline}</h1><p class="hero-copy">{safe_desc}</p><div class="hero-actions"><a class="primary" href="#offerings">{safe_primary_cta}</a><a class="secondary" href="#about">{safe_secondary_cta}</a></div></div><div class="hero-art"><img class="hero-photo" src="https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&amp;fit=crop&amp;w=1400&amp;q=85" alt="" fetchpriority="high" referrerpolicy="no-referrer"><div class="hero-art-label">{safe_title}<br><span style="font-size:12px;font-weight:600;letter-spacing:1px">THOUGHTFULLY MADE · READY FOR YOU</span></div></div></section>
+<section class="trust"><div>✦ Thoughtfully curated<span>Clear information and an easy experience.</span></div><div>◎ Made for people<span>Designed to work beautifully on mobile.</span></div><div>↗ Easy next steps<span>Send enquiries and requests directly.</span></div></section>
+<section class="section" id="offerings"><div class="section-head"><div><div class="eyebrow">DISCOVER</div><h2>{safe_section}</h2><p class="section-sub">{safe_subtitle}</p></div></div><div class="listing-tools"><div class="listing-controls"><input class="listing-search" id="itemSearch" type="search" placeholder="Search {safe_section.lower()}..." aria-label="Search listings" autocomplete="off"><select class="listing-sort" id="itemSort" aria-label="Sort listings"><option value="featured">Featured order</option><option value="az">Name: A to Z</option><option value="za">Name: Z to A</option></select></div><span class="listing-count" id="listingCount" aria-live="polite"></span></div><div class="grid" id="items"></div><div class="empty-results" id="emptyResults" role="status">No matching results. Try a different search.</div></section>
+<section class="about" id="about"><div class="about-inner"><div><div class="eyebrow" style="color:var(--accent)">A LITTLE ABOUT US</div><h2>{safe_about_title}</h2><p>{safe_about_text}</p></div><button class="primary" id="contactBtn">Let's talk</button></div></section></main>
+<footer id="contact"><div class="footer-inner"><div><strong style="font-size:20px">{safe_title}</strong><p>{safe_desc}<br>Thank you for stopping by.</p></div><div style="font-size:11px;color:#b7c2ba">A better experience, one step at a time.</div></div></footer>
+<div class="overlay" id="overlay" aria-hidden="true"></div><aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Shopping bag" aria-hidden="true" tabindex="-1"><div class="drawer-head"><h3>Your bag</h3><button class="close" id="closeCart" type="button" aria-label="Close shopping bag">×</button></div><div id="cartItems"></div><div class="total"><span>Items</span><span id="cartCount">0</span></div><button class="checkout" id="checkout">Send order request</button><p class="section-sub">The store will receive your request in Telegram and can confirm payment and delivery details with you.</p></aside>
+<div class="modal" id="modal" aria-hidden="true"><div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalIntro" tabindex="-1"><div style="display:flex;justify-content:space-between;gap:12px"><h3 id="modalTitle">Send a request</h3><button class="close" id="modalClose" type="button" aria-label="Close request form">×</button></div><p id="modalIntro">Complete the details below.</p><form id="requestForm"><label class="field">Your name<input name="name" required maxlength="100" placeholder="Your name"></label><label class="field">Phone or email<input name="contact" required maxlength="120" placeholder="How can we reach you?"></label><label class="field">Preferred date / details<input name="when" maxlength="120" placeholder="Optional"></label><label class="field">Message<textarea name="message" maxlength="1000" placeholder="Tell us a little more"></textarea></label><button class="checkout" type="submit">Submit request</button></form></div></div><div class="detail-modal" id="detailModal" aria-hidden="true"><div class="detail-card" role="dialog" aria-modal="true" aria-labelledby="detailTitle" aria-describedby="detailDescription" tabindex="-1"><button class="close detail-close" id="detailClose" type="button" aria-label="Close details">×</button><div class="eyebrow" id="detailCategory">DETAILS</div><h3 id="detailTitle">Listing details</h3><div class="detail-price" id="detailPrice"></div><p id="detailDescription">Contact us for more information.</p><button class="checkout" id="detailEnquire" type="button">Enquire about this</button></div></div><div class="toast" id="toast"></div>
+<script>
+const APP = __APP_CONFIG__;
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) {{ tg.ready(); tg.expand(); }}
+const cart = [];
+const $ = id => document.getElementById(id);
+function toast(message) {{ $('toast').textContent=message; $('toast').classList.add('show'); setTimeout(()=>$('toast').classList.remove('show'),3000); }}
+let requestInFlight = false;
+async function sendRequest(payload, button) {{
+  if (requestInFlight) {{ toast('Your request is already being sent. Please wait.'); return false; }}
+  requestInFlight = true;
+  const originalLabel = button ? button.textContent : '';
+  if (button) {{ button.disabled = true; button.textContent = 'Sending…'; button.setAttribute('aria-busy','true'); }}
+  try {{
+    if (tg && tg.initData) {{ tg.sendData(JSON.stringify(payload)); return true; }}
+    const response = await fetch('/api/site-request', {{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(payload)}});
+    if (!response.ok) {{
+      let message = 'We could not send your request. Please try again.';
+      try {{ const result = await response.json(); if (result.detail) message = result.detail; }} catch (_) {{}}
+      throw new Error(message);
+    }}
+    toast('Your request has been sent successfully.');
+    return true;
+  }} catch (error) {{
+    toast(error.message || 'Request failed. Please try again.');
+    return false;
+  }} finally {{
+    requestInFlight = false;
+    if (button) {{ button.disabled = false; button.textContent = originalLabel; button.removeAttribute('aria-busy'); }}
+  }}
+}}
+let lastFocusedElement = null;
+function syncPageLock() {{ document.body.style.overflow = ($('modal').classList.contains('open') || $('drawer').classList.contains('open') || $('detailModal').classList.contains('open')) ? 'hidden' : ''; }}
+function openModal(item) {{ lastFocusedElement=document.activeElement; $('modalTitle').textContent = item ? 'Request: '+item.name : 'Contact '+APP.title; $('modalIntro').textContent=item ? 'Share your details and we will follow up about '+item.name+'.' : 'Send a message and we will get back to you.'; $('modal').classList.add('open'); $('modal').setAttribute('aria-hidden','false'); $('requestForm').dataset.item=item?item.name:''; syncPageLock(); setTimeout(()=>$('requestForm').querySelector('input').focus(),0); }}
+function closeModal() {{ if(!$('modal').classList.contains('open'))return; $('modal').classList.remove('open'); $('modal').setAttribute('aria-hidden','true'); syncPageLock(); if(lastFocusedElement&&lastFocusedElement.focus)lastFocusedElement.focus(); }}
+$('modalClose').onclick=closeModal; $('modal').addEventListener('click',e=>{{if(e.target===$('modal'))closeModal();}});
+function openDetails(item) {{lastFocusedElement=document.activeElement;$('detailCategory').textContent=APP.type.replaceAll('_',' ').toUpperCase()+' DETAILS';$('detailTitle').textContent=item.name;$('detailPrice').textContent=item.price||'Contact for details';$('detailDescription').textContent=item.symbol?'Asset symbol: '+item.symbol+'. Asset reference: '+(item.id||'Not provided')+'.':'Contact '+APP.title+' for complete information, availability and any specific requirements for this listing.';$('detailModal').classList.add('open');$('detailModal').setAttribute('aria-hidden','false');syncPageLock();$('detailClose').focus();}}
+function closeDetails() {{if(!$('detailModal').classList.contains('open'))return;$('detailModal').classList.remove('open');$('detailModal').setAttribute('aria-hidden','true');syncPageLock();if(lastFocusedElement&&lastFocusedElement.focus)lastFocusedElement.focus();}}
+$('detailClose').onclick=closeDetails;$('detailModal').addEventListener('click',e=>{{if(e.target===$('detailModal'))closeDetails();}});
+$('detailEnquire').onclick=()=>{{const item={{name:$('detailTitle').textContent,price:$('detailPrice').textContent}};closeDetails();openModal(item);}};
+$('detailModal').querySelector('.detail-card').addEventListener('keydown',e=>{{if(e.key!=='Tab')return;const nodes=[...$('detailModal').querySelectorAll('button,input,textarea,select,[href],[tabindex]:not([tabindex="-1"])')].filter(node=>!node.disabled);if(!nodes.length)return;const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&document.activeElement===first){{e.preventDefault();last.focus();}}else if(!e.shiftKey&&document.activeElement===last){{e.preventDefault();first.focus();}}}});
+$('modal').querySelector('.modal-card').addEventListener('keydown',e=>{{if(e.key!=='Tab')return;const nodes=[...$('modal').querySelectorAll('button,input,textarea,select,[href],[tabindex]:not([tabindex="-1"])')].filter(node=>!node.disabled);if(!nodes.length)return;const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&document.activeElement===first){{e.preventDefault();last.focus();}}else if(!e.shiftKey&&document.activeElement===last){{e.preventDefault();first.focus();}}}});
+$('requestForm').addEventListener('submit',async e=>{{e.preventDefault();if(requestInFlight)return;const f=new FormData(e.target);const sent=await sendRequest({{type:APP.type==='booking'?'booking_request':APP.type==='store'?'store_enquiry':APP.type==='restaurant'?'food_order_enquiry':'contact_request',title:APP.title,item:e.target.dataset.item||'',customer:{{name:f.get('name'),contact:f.get('contact'),when:f.get('when'),message:f.get('message')}}}},e.submitter);if(sent)closeModal();}});
+
+function renderItems(){{ $('items').innerHTML=''; const photos=Array.isArray(APP.images)?APP.images:[]; const hero=$('home').querySelector('.hero-photo'); if(hero&&photos[0]){{hero.src=photos[0];hero.onerror=()=>hero.remove();}} APP.items.forEach((item,index)=>{{const card=document.createElement('article');card.className='card';card.style.setProperty('--card-index',index%12);const art=document.createElement('div');art.className='card-art';const photo=photos[index%Math.max(1,photos.length)];if(photo){{const img=document.createElement('img');img.className='card-photo';img.src=photo;img.alt=item.name;img.loading='lazy';img.decoding='async';img.referrerPolicy='no-referrer';img.onerror=()=>{{img.remove();art.classList.remove('has-photo');}};art.classList.add('has-photo');art.append(img);}}else{{art.textContent=['✦','◇','✧','◎','✺','◈'][index%6];}}const body=document.createElement('div');body.className='card-body';const h=document.createElement('h3');h.textContent=item.name;const p=document.createElement('p');p.textContent=item.symbol ? item.symbol+' · '+(item.id||'Digital asset') : 'Discover more about '+item.name+'. Contact us for details and availability.';const foot=document.createElement('div');foot.className='card-foot';const price=document.createElement('span');price.className='price';price.textContent=item.price;const btn=document.createElement('button');btn.className='item-btn';btn.textContent=APP.type==='store'?'Add to bag':APP.type==='crypto'?'View asset':APP.type==='blog'?'Read more':APP.type==='portfolio'?'Enquire':' '+({{booking:'Book now',restaurant:'Order enquiry',real_estate:'Request viewing',education:'Enquire now',events:'Reserve interest',fitness:'Choose plan',saas:'Get access',agency:'Request service'}}[APP.type]||'Get details');btn.onclick=()=>{{if(APP.type==='store'){{const existing=cart.find(x=>x.name===item.name&&x.price===item.price);if(existing)existing.quantity=Math.min(99,(existing.quantity||1)+1);else cart.push({{...item,quantity:1}});renderCart();openCart();}}else if(APP.type==='crypto'){{const url='https://www.coingecko.com/en/coins/'+encodeURIComponent(item.id||item.name.toLowerCase());if(tg)tg.openLink(url);else window.open(url,'_blank','noopener');}}else{{openDetails(item);}}}};foot.append(price,btn);body.append(h,p,foot);card.append(art,body);$('items').append(card);}});}}
+function renderCart(){{ $('cartItems').innerHTML='';let total=0;cart.forEach((item,i)=>{{const row=document.createElement('div');row.className='cart-line';const details=document.createElement('div');const name=document.createElement('strong');name.textContent=item.name+' · '+item.price;const qty=document.createElement('div');qty.className='qty';const minus=document.createElement('button');minus.type='button';minus.textContent='−';minus.setAttribute('aria-label','Decrease '+item.name+' quantity');minus.onclick=()=>{{item.quantity=Math.max(1,(item.quantity||1)-1);renderCart();}};const count=document.createElement('span');count.textContent=String(item.quantity||1);const plus=document.createElement('button');plus.type='button';plus.textContent='+';plus.setAttribute('aria-label','Increase '+item.name+' quantity');plus.onclick=()=>{{item.quantity=Math.min(99,(item.quantity||1)+1);renderCart();}};const remove=document.createElement('button');remove.type='button';remove.textContent='Remove';remove.className='secondary';remove.onclick=()=>{{cart.splice(i,1);renderCart();}};qty.append(minus,count,plus,remove);details.append(name,qty);row.append(details);$('cartItems').append(row);total+=item.quantity||1;}});$('cartCount').textContent=String(total);$('checkout').disabled=cart.length===0;$('checkout').style.opacity=cart.length===0?'.55':'1';}}
+function openCart(){{lastFocusedElement=document.activeElement;$('drawer').classList.add('open');$('drawer').setAttribute('aria-hidden','false');$('overlay').classList.add('open');$('overlay').setAttribute('aria-hidden','false');syncPageLock();$('closeCart').focus();}}function closeCart(){{if(!$('drawer').classList.contains('open'))return;$('drawer').classList.remove('open');$('drawer').setAttribute('aria-hidden','true');$('overlay').classList.remove('open');$('overlay').setAttribute('aria-hidden','true');syncPageLock();if(lastFocusedElement&&lastFocusedElement.focus)lastFocusedElement.focus();}}
+$('overlay').onclick=closeCart;$('closeCart').onclick=closeCart;
+document.addEventListener('keydown',e=>{{if(e.key==='Escape'){{if($('detailModal').classList.contains('open'))closeDetails();else if($('modal').classList.contains('open'))closeModal();else if($('drawer').classList.contains('open'))closeCart();}}}});
+$('drawer').addEventListener('keydown',e=>{{if(e.key!=='Tab')return;const nodes=[...$('drawer').querySelectorAll('button,input,textarea,select,[href],[tabindex]:not([tabindex="-1"])')].filter(node=>!node.disabled);if(!nodes.length)return;const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&document.activeElement===first){{e.preventDefault();last.focus();}}else if(!e.shiftKey&&document.activeElement===last){{e.preventDefault();first.focus();}}}});
+$('navAction').onclick=()=>APP.type==='store'?openCart():openModal(null);$('contactBtn').onclick=()=>openModal(null);
+$('checkout').onclick=async()=>{{if(!cart.length){{toast('Add something to your bag first.');return;}}if(requestInFlight)return;const sent=await sendRequest({{type:'store_order',title:APP.title,store:APP.title,items:cart.map(x=>({{name:x.name,price:x.price,quantity:x.quantity||1}}))}},$('checkout'));if(sent){{cart.length=0;renderCart();closeCart();}}}};
+
+renderItems();renderCart();
+const originalListingOrder=[...$('items').children];
+function filterListings(){{const query=$('itemSearch').value.trim().toLocaleLowerCase();const sort=$('itemSort').value;const cards=[...$('items').children];if(sort==='az'||sort==='za')cards.sort((a,b)=>a.querySelector('h3').textContent.localeCompare(b.querySelector('h3').textContent,undefined,{{sensitivity:'base'}})*(sort==='az'?1:-1));else cards.sort((a,b)=>originalListingOrder.indexOf(a)-originalListingOrder.indexOf(b));cards.forEach(card=>{{const matches=card.textContent.toLocaleLowerCase().includes(query);card.hidden=!matches;$('items').append(card);}});const visible=cards.filter(card=>!card.hidden).length;$('listingCount').textContent=query?visible+' of '+cards.length+' shown':cards.length+' available';$('emptyResults').classList.toggle('show',visible===0);}}
+$('itemSearch').addEventListener('input',filterListings);$('itemSort').addEventListener('change',filterListings);
+filterListings();
+</script></body></html>""".replace("__APP_CONFIG__", config)
+
 
 def fetch_pair_price(symbol: str, asset_type: str = "crypto") -> float | None:
     symbol_clean = symbol.lower().strip()
@@ -318,18 +822,340 @@ async def auto_claimer_loop(telethon_client, account_label="Account-1"):
 
         await asyncio.sleep(DYNAMIC_CONFIG.get("polling_interval", 900))
 
+
+async def handle_webapp_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Forward Mini-App orders, bookings and contact requests to the configured owner."""
+    message = update.effective_message
+    if not message or not message.web_app_data:
+        return
+    try:
+        payload = json.loads(message.web_app_data.data)
+        request_type = str(payload.get("type", "contact_request"))[:50]
+        customer = payload.get("customer") if isinstance(payload.get("customer"), dict) else {}
+        lines = [
+            "📩 NEW WEBSITE REQUEST",
+            f"Website: {str(payload.get('title', payload.get('store', 'Website')))[:100]}",
+            f"Request: {request_type.replace('_', ' ').title()}",
+            f"Customer Telegram ID: {update.effective_user.id if update.effective_user else 'Unknown'}",
+        ]
+        if customer:
+            lines.extend([
+                f"Name: {str(customer.get('name', 'Not provided'))[:100]}",
+                f"Contact: {str(customer.get('contact', 'Not provided'))[:120]}",
+                f"Preferred date/details: {str(customer.get('when', 'Not provided'))[:120]}",
+                f"Message: {str(customer.get('message', ''))[:500]}",
+            ])
+        if payload.get("item"):
+            lines.append(f"Selected: {str(payload.get('item'))[:150]}")
+        order_items = payload.get("items", [])
+        if isinstance(order_items, list):
+            lines.append("Items:")
+            for item in order_items[:50]:
+                if isinstance(item, dict):
+                    lines.append(f"• {max(1, min(int(item.get('quantity', 1)), 99))} × {str(item.get('name', 'Item'))[:100]} — {str(item.get('price', 'Price on request'))[:50]}")
+        sent = False
+        for owner_id in TELEGRAM_OWNER_IDS:
+            try:
+                await context.bot.send_message(chat_id=int(owner_id), text="\n".join(lines))
+                sent = True
+            except Exception as exc:
+                print(f"[!] Could not forward website request to owner {owner_id}: {exc}")
+        if sent:
+            await message.reply_text("✅ Your request has been sent. The website owner will follow up with you.")
+        else:
+            await message.reply_text("We couldn't deliver your request right now. Please try again later.")
+    except Exception as exc:
+        print(f"[!] Invalid Mini-App request: {exc}")
+        await message.reply_text("Sorry, we couldn't process that request. Please try again.")
+
+
+def load_saved_projects() -> list:
+    # Supabase is authoritative when configured; local JSON is only a cache/fallback.
+    if supabase_storage_configured():
+        try:
+            data = download_projects_index()
+            temp_path = PROJECTS_INDEX_PATH + ".tmp"
+            with open(temp_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(temp_path, PROJECTS_INDEX_PATH)
+            return data
+        except requests.RequestException as exc:
+            # A missing index is normal on the first build; use local cache if present.
+            if getattr(exc.response, "status_code", None) != 404:
+                print(f"[!] Could not load project index from Supabase: {exc}")
+        except Exception as exc:
+            print(f"[!] Could not load project index from Supabase: {exc}")
+    try:
+        with open(PROJECTS_INDEX_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return []
+
+
+def save_saved_projects(projects: list) -> None:
+    # Persist to Supabase first. Local disk is only a cache on Render.
+    if supabase_storage_configured():
+        upload_projects_index(projects)
+    temp_path = PROJECTS_INDEX_PATH + ".tmp"
+    with open(temp_path, "w", encoding="utf-8") as f:
+        json.dump(projects, f, ensure_ascii=False, indent=2)
+    os.replace(temp_path, PROJECTS_INDEX_PATH)
+
+async def tg_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    pending = context.user_data.get('pending_site_edit')
+    if not pending or not update.message: return
+    user_id = update.effective_user.id if update.effective_user else None
+    if not is_telegram_owner(user_id):
+        context.user_data.pop('pending_site_edit', None); return
+    value = update.message.text.strip(); field = pending.get('field')
+    if field == 'title' and value and len(value) <= 100: pass
+    elif field == 'desc' and value and len(value) <= 500: pass
+    elif field == 'items':
+        items = [x.strip()[:180] for x in value.split(',') if x.strip()]
+        if not items or len(items) > 60:
+            await update.message.reply_text('Please provide between 1 and 60 listing names separated by commas.'); return
+    elif field == 'images':
+        images = [x.strip() for x in value.splitlines() if x.strip()]
+        if len(images) == 1 and ',' in images[0]:
+            images = [x.strip() for x in images[0].split(',') if x.strip()]
+        if not images or len(images) > 3 or any(len(x) > 1000 or urlparse(x).scheme != 'https' or not urlparse(x).hostname or urlparse(x).username or urlparse(x).password for x in images):
+            await update.message.reply_text('Send 1 to 3 public HTTPS image links. Put each link on a new line (or separate them with commas).'); return
+    elif field in ('headline', 'eyebrow', 'section_title', 'section_subtitle', 'primary_cta', 'secondary_cta', 'about_title', 'about_text') and value and len(value) <= {'headline':180, 'eyebrow':100, 'section_title':100, 'section_subtitle':240, 'primary_cta':40, 'secondary_cta':40, 'about_title':100, 'about_text':700}[field]: pass
+    elif field == 'color' and re.fullmatch(r'#[0-9a-fA-F]{6}', value): pass
+    else:
+        await update.message.reply_text('That value is invalid or too long. Please try again.'); return
+    site_id = pending.get('site_id')
+    project = next((p for p in load_saved_projects() if str(p.get('user_id')) == str(user_id) and p.get('site_id') == site_id), None)
+    if not project:
+        context.user_data.pop('pending_site_edit', None); await update.message.reply_text('Saved Mini-App not found. Start again with /edit.'); return
+    data = project.get('build_data')
+    if not isinstance(data, dict):
+        data = {'type': project.get('type', 'store'), 'title': project.get('title', 'Untitled'), 'desc': 'A better experience starts here.', 'items': []}
+        try:
+            path = await asyncio.to_thread(ensure_site_file_available, site_id)
+            with open(path, 'r', encoding='utf-8') as handle: html_code = handle.read()
+            match = re.search(r'const APP = (\{.*?\});', html_code, re.S)
+            if match:
+                saved = json.loads(match.group(1)); data['items'] = saved.get('items', []); data['images'] = saved.get('images', [])
+        except Exception as exc: print(f'[!] Could not load edit data for {site_id}: {exc}')
+    if field == 'title': data['title'] = value
+    elif field == 'desc': data['desc'] = value
+    elif field in ('headline', 'eyebrow', 'section_title', 'section_subtitle', 'primary_cta', 'secondary_cta', 'about_title', 'about_text'): data[field] = value
+    elif field == 'items': data['items'] = items
+    elif field == 'images': data['images'] = images
+    elif field == 'color': data['theme_hex'] = value; data['theme'] = 'custom'
+    html_code = render_interactive_webapp(data)
+    token = uuid.uuid4().hex
+    EDIT_PREVIEW_DRAFTS[token] = {'html': html_code, 'data': data, 'site_id': site_id, 'user_id': int(user_id), 'expires_at': time.time() + 900}
+    base_url = os.getenv('RENDER_EXTERNAL_URL', 'https://your-app-name.onrender.com').rstrip('/')
+    preview_url = f'{base_url}/preview/{token}'
+    keyboard = [[InlineKeyboardButton('👀 Open preview', url=preview_url)], [InlineKeyboardButton('✅ Save changes', callback_data=f'editpreview:save:{token}')], [InlineKeyboardButton('Discard changes', callback_data=f'editpreview:discard:{token}')]]
+    await update.message.reply_text('Your preview is ready. Open it to review the website. The saved website has not changed yet. This preview expires in 15 minutes.', reply_markup=InlineKeyboardMarkup(keyboard))
+    context.user_data.pop('pending_site_edit', None)
+
+async def tg_edit_preview_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user_id = query.from_user.id if query and query.from_user else None
+    if not is_telegram_owner(user_id):
+        await query.answer('Not authorized.', show_alert=True); return
+    parts = query.data.split(':')
+    if len(parts) != 3 or parts[1] not in ('save', 'discard'):
+        await query.answer('Invalid preview action.', show_alert=True); return
+    token = parts[2]; draft = EDIT_PREVIEW_DRAFTS.get(token)
+    if not draft or draft.get('expires_at', 0) < time.time():
+        EDIT_PREVIEW_DRAFTS.pop(token, None); await query.answer('Preview expired. Please create a new one.', show_alert=True); return
+    if str(draft.get('user_id')) != str(user_id):
+        await query.answer('Not authorized.', show_alert=True); return
+    if parts[1] == 'discard':
+        EDIT_PREVIEW_DRAFTS.pop(token, None); await query.answer('Changes discarded.')
+        await query.edit_message_text('Preview discarded. Your saved website was not changed.'); return
+    await query.answer('Saving your changes...')
+    project_list = load_saved_projects()
+    project = next((p for p in project_list if str(p.get('user_id')) == str(user_id) and p.get('site_id') == draft['site_id']), None)
+    if not project:
+        EDIT_PREVIEW_DRAFTS.pop(token, None); await query.edit_message_text('Saved Mini-App not found. Nothing was changed.'); return
+    try:
+        await asyncio.to_thread(upload_site_to_supabase, draft['site_id'], draft['html'])
+        with open(os.path.join(GENERATED_SITES_DIR, f"{draft['site_id']}.html"), 'w', encoding='utf-8') as handle: handle.write(draft['html'])
+        project['title'] = str(draft['data'].get('title', 'Untitled'))[:100]; project['type'] = str(draft['data'].get('type', 'store'))[:30]
+        project['build_data'] = draft['data']; project['updated_at'] = int(time.time())
+        save_saved_projects(project_list)
+        EDIT_PREVIEW_DRAFTS.pop(token, None)
+        live_url = os.getenv('RENDER_EXTERNAL_URL', 'https://your-app-name.onrender.com').rstrip('/') + f"/apps/{draft['site_id']}"
+        await query.edit_message_text(f"Changes saved successfully. Your existing website URL is unchanged:\n{live_url}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('Open updated Mini-App', web_app={'url': live_url})], [InlineKeyboardButton('Open in browser', url=live_url)]]))
+    except Exception as exc:
+        print(f"[!] Mini-App preview save failed for {draft['site_id']}: {exc}")
+        await query.edit_message_text('Could not save the changes. Your previous saved website has been kept. You can try saving again from this preview.')
+
+async def tg_edit_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user_id = query.from_user.id if query and query.from_user else None
+    if not is_telegram_owner(user_id):
+        await query.answer('Not authorized.', show_alert=True); return
+    await query.answer()
+    parts = query.data.split(':')
+    if len(parts) == 2 and parts[0] == 'edit':
+        site_id = parts[1]
+        if site_id == 'cancel':
+            context.user_data.pop('pending_site_edit', None)
+            await query.edit_message_text('Editing cancelled.')
+            return
+        project = next((p for p in load_saved_projects() if str(p.get('user_id')) == str(user_id) and p.get('site_id') == site_id), None)
+        if not project:
+            await query.edit_message_text('Saved Mini-App not found. Send /edit to refresh the list.'); return
+        context.user_data['pending_site_edit'] = {'site_id': site_id, 'title': project.get('title', 'Untitled')}
+        keyboard = [[InlineKeyboardButton('Website name', callback_data='editf:title'), InlineKeyboardButton('Description', callback_data='editf:desc')], [InlineKeyboardButton('Hero headline', callback_data='editf:headline'), InlineKeyboardButton('Top label', callback_data='editf:eyebrow')], [InlineKeyboardButton('Main button', callback_data='editf:primary_cta'), InlineKeyboardButton('Second button', callback_data='editf:secondary_cta')], [InlineKeyboardButton('Section heading', callback_data='editf:section_title'), InlineKeyboardButton('Section subtitle', callback_data='editf:section_subtitle')], [InlineKeyboardButton('About heading', callback_data='editf:about_title'), InlineKeyboardButton('About text', callback_data='editf:about_text')], [InlineKeyboardButton('Listings', callback_data='editf:items'), InlineKeyboardButton('Photos / images', callback_data='editf:images')], [InlineKeyboardButton('Theme colour', callback_data='editf:color')]]
+        await query.edit_message_text(f"What would you like to update in {project.get('title', 'Untitled')}?", reply_markup=InlineKeyboardMarkup(keyboard)); return
+    if len(parts) == 2 and parts[0] == 'editf':
+        pending = context.user_data.get('pending_site_edit')
+        if not pending:
+            await query.edit_message_text('Please start again with /edit.'); return
+        field = parts[1]
+        if field not in ('title', 'desc', 'items', 'color', 'headline', 'eyebrow', 'section_title', 'section_subtitle', 'images', 'primary_cta', 'secondary_cta', 'about_title', 'about_text'):
+            await query.edit_message_text('Invalid edit option.'); return
+        pending['field'] = field
+        prompts = {'title':'Send the new website name (max 100 characters).', 'desc':'Send the new description (max 500 characters).', 'headline':'Send the new hero headline (max 180 characters).', 'eyebrow':'Send the new small top label (max 100 characters).', 'section_title':'Send the new section heading (max 100 characters).', 'section_subtitle':'Send the new section subtitle (max 240 characters).', 'primary_cta':'Send the text for the main hero button (max 40 characters).', 'secondary_cta':'Send the text for the second hero button (max 40 characters).', 'about_title':'Send the heading for the About section (max 100 characters).', 'about_text':'Send the About section text (max 700 characters).', 'items':'Send the complete listing names, separated by commas (1–60 items).', 'images':'Send 1 to 3 public HTTPS image links. Put each link on a new line (or separate them with commas). These will replace the current website photos.', 'color':'Send a HEX colour, for example #16A34A.'}
+        await query.edit_message_text(prompts[field] + '\n\nSend /cancel to stop.')
+
+async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id if update.effective_user else None
+    if not is_telegram_owner(user_id):
+        return
+    args = context.args or []
+    projects = [p for p in load_saved_projects() if str(p.get('user_id')) == str(user_id)]
+    if not args:
+        if not projects:
+            await update.message.reply_text('You have no saved Mini-Apps yet. Create one with /build.')
+            return
+        visible = projects[-20:]
+        keyboard = [[InlineKeyboardButton(str(p.get('title', 'Untitled'))[:55], callback_data=f"edit:{p.get('site_id')}")] for p in reversed(visible)]
+        keyboard.append([InlineKeyboardButton('Cancel', callback_data='edit:cancel')])
+        await update.message.reply_text('Select the saved Mini-App you want to update:', reply_markup=InlineKeyboardMarkup(keyboard))
+        return
+    if len(args) < 3:
+        await update.message.reply_text('Usage: /edit SITE_ID title New name (or desc, items, color). Use /edit to see your saved app IDs.')
+        return
+    site_id = args[0]
+    if not re.fullmatch(r'app_[A-Za-z0-9_-]{1,100}', site_id):
+        await update.message.reply_text('That Mini-App ID is invalid. Use /edit to see your saved app IDs.')
+        return
+    project = next((p for p in projects if p.get('site_id') == site_id), None)
+    if not project:
+        await update.message.reply_text('That saved Mini-App was not found in your account.')
+        return
+    field = args[1].lower(); value = ' '.join(args[2:]).strip()
+    data = project.get('build_data')
+    if not isinstance(data, dict):
+        data = {'type': project.get('type', 'store'), 'title': project.get('title', 'Untitled'), 'desc': 'A better experience starts here.', 'items': []}
+        try:
+            file_path = await asyncio.to_thread(ensure_site_file_available, site_id)
+            with open(file_path, 'r', encoding='utf-8') as handle: html_code = handle.read()
+            match = re.search(r'const APP = (\{.*?\});', html_code, re.S)
+            if match:
+                saved = json.loads(match.group(1)); data['items'] = saved.get('items', []); data['images'] = saved.get('images', [])
+        except Exception as exc:
+            print(f'[!] Could not load edit data for {site_id}: {exc}')
+    if field == 'title' and value and len(value) <= 100:
+        data['title'] = value
+    elif field in ('desc', 'description') and value and len(value) <= 500:
+        data['desc'] = value
+    elif field == 'items':
+        values = [part.strip()[:180] for part in value.split(',') if part.strip()]
+        if not values or len(values) > 60:
+            await update.message.reply_text('Provide between 1 and 60 listing names, separated by commas.')
+            return
+        data['items'] = values
+    elif field in ('color', 'theme') and re.fullmatch(r'#[0-9a-fA-F]{6}', value):
+        data['theme_hex'] = value; data['theme'] = 'custom'
+    else:
+        await update.message.reply_text('Invalid update. Use title (max 100 chars), desc (max 500), items (comma-separated) or color (#RRGGBB).')
+        return
+    status = await update.message.reply_text('Updating your existing Mini-App...')
+    try:
+        html_code = render_interactive_webapp(data)
+        await asyncio.to_thread(upload_site_to_supabase, site_id, html_code)
+        with open(os.path.join(GENERATED_SITES_DIR, f'{site_id}.html'), 'w', encoding='utf-8') as handle: handle.write(html_code)
+        project['title'] = str(data.get('title', 'Untitled'))[:100]; project['type'] = str(data.get('type', 'store'))[:30]
+        project['build_data'] = data; project['updated_at'] = int(time.time())
+        save_saved_projects(projects)
+        live_url = os.getenv('RENDER_EXTERNAL_URL', 'https://your-app-name.onrender.com').rstrip('/') + f'/apps/{site_id}'
+        await status.edit_text(f"Updated successfully! Your existing website link is unchanged:\n{live_url}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('Open updated Mini-App', web_app={'url': live_url})], [InlineKeyboardButton('Open in browser', url=live_url)]]))
+    except Exception as exc:
+        print(f'[!] Mini-App update failed for {site_id}: {exc}')
+        await status.edit_text('Update failed. The previous saved website has been kept.')
+
+async def tg_myapps(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id if update.effective_user else None
+    if not is_telegram_owner(user_id): return
+    projects = [p for p in load_saved_projects() if str(p.get('user_id')) == str(user_id)]
+    if not projects:
+        await update.message.reply_text('No saved Mini-Apps found yet. Use /build to create one.'); return
+    keyboard = []
+    for project in reversed(projects[-30:]):
+        site_id = re.sub(r'[^a-zA-Z0-9_-]', '', str(project.get('site_id', '')))
+        if not site_id: continue
+        title = str(project.get('title', 'Untitled'))[:42]
+        kind = str(project.get('type', 'app')).title()[:18]
+        keyboard.append([InlineKeyboardButton(f'🌐 {title} · {kind}', callback_data=f'appdash:open:{site_id}')])
+        keyboard.append([InlineKeyboardButton('✏️ Edit', callback_data=f'appdash:edit:{site_id}'), InlineKeyboardButton('🗑 Delete', callback_data=f'appdash:confirm:{site_id}')])
+    await update.message.reply_text('📚 Your Mini-App dashboard\nChoose a website to open, edit, or delete:', reply_markup=InlineKeyboardMarkup(keyboard))
+
+async def tg_app_dashboard_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user_id = update.effective_user.id if update.effective_user else None
+    if not is_telegram_owner(user_id):
+        await query.answer('Not authorized.', show_alert=True); return
+    await query.answer()
+    parts = (query.data or '').split(':')
+    if len(parts) != 3: return
+    action, site_id = parts[1], parts[2]
+    if action == 'cancel':
+        await query.edit_message_text('Deletion cancelled. Send /myapps to return.'); return
+    projects = load_saved_projects()
+    project = next((p for p in projects if str(p.get('user_id')) == str(user_id) and p.get('site_id') == site_id), None)
+    if not re.fullmatch(r'app_[A-Za-z0-9_-]{1,100}', site_id) or not project:
+        await query.edit_message_text('Mini-App not found. Send /myapps to refresh.'); return
+    if action == 'open':
+        base = os.getenv('RENDER_EXTERNAL_URL', 'https://your-app-name.onrender.com').rstrip('/')
+        url = f'{base}/apps/{site_id}'
+        await query.edit_message_text(f"{str(project.get('title', 'Untitled'))[:100]}\n{url}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('Open Mini-App', web_app={'url': url})], [InlineKeyboardButton('Open in browser', url=url)]])); return
+    if action == 'edit':
+        context.user_data['pending_site_edit'] = {'site_id': site_id, 'title': project.get('title', 'Untitled')}
+        keyboard = [[InlineKeyboardButton('Website name', callback_data='editf:title'), InlineKeyboardButton('Description', callback_data='editf:desc')], [InlineKeyboardButton('Hero headline', callback_data='editf:headline'), InlineKeyboardButton('Top label', callback_data='editf:eyebrow')], [InlineKeyboardButton('Main button', callback_data='editf:primary_cta'), InlineKeyboardButton('Second button', callback_data='editf:secondary_cta')], [InlineKeyboardButton('Section heading', callback_data='editf:section_title'), InlineKeyboardButton('Section subtitle', callback_data='editf:section_subtitle')], [InlineKeyboardButton('About heading', callback_data='editf:about_title'), InlineKeyboardButton('About text', callback_data='editf:about_text')], [InlineKeyboardButton('Listings', callback_data='editf:items'), InlineKeyboardButton('Photos / images', callback_data='editf:images')], [InlineKeyboardButton('Theme colour', callback_data='editf:color')]]
+        await query.edit_message_text('Choose what to update:', reply_markup=InlineKeyboardMarkup(keyboard)); return
+    if action == 'confirm':
+        buttons = [[InlineKeyboardButton('Yes, delete permanently', callback_data=f'appdash:delete:{site_id}'), InlineKeyboardButton('Cancel', callback_data=f'appdash:cancel:{site_id}')]]
+        await query.edit_message_text('Delete this Mini-App permanently? This cannot be undone.', reply_markup=InlineKeyboardMarkup(buttons)); return
+    if action == 'delete':
+        try:
+            if supabase_storage_configured(): await asyncio.to_thread(supabase_storage_request, 'DELETE', f'sites/{site_id}.html')
+            projects = [p for p in projects if not (str(p.get('user_id')) == str(user_id) and p.get('site_id') == site_id)]
+            await asyncio.to_thread(save_saved_projects, projects)
+            local = os.path.join(GENERATED_SITES_DIR, f'{site_id}.html')
+            if os.path.exists(local): os.remove(local)
+            await query.edit_message_text('Mini-App deleted. Send /myapps to refresh.')
+        except Exception as exc:
+            print(f'[!] Could not delete Mini-App {site_id}: {exc}')
+            await query.edit_message_text('Deletion failed. Your saved Mini-App has been kept.')
+
 async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS:
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
         return ConversationHandler.END
 
     context.user_data["build_data"] = {}
     keyboard = [
-        ["🛍 E-Commerce Store", "📈 Crypto / Staking"],
-        ["📅 Service Booking", "🌐 Portfolio / Brand Page"],
+        ["🛍 E-Commerce Store", "📅 Booking Website"],
+        ["🌐 Portfolio", "🏢 Business / Agency"],
+        ["🍽 Restaurant / Food", "🏠 Real Estate"],
+        ["🎓 Education / Courses", "🎟 Events / Tickets"],
+        ["💻 SaaS / Web App", "💪 Fitness / Wellness"],
+        ["📰 Blog / Magazine", "📈 Crypto / Staking"],
+        ["✨ Custom Website"],
     ]
     await update.message.reply_text(
         "🛠 **Interactive Mini-App Builder (Step 1 of 5)**\n\n"
-        "What type of Mini-App do you want to build?\n"
+        "What kind of website or Mini-App do you want to create? Choose a category or build your own idea.\n"
         "_(Send /cancel at any time to stop)_",
         reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
         parse_mode="Markdown"
@@ -337,82 +1163,570 @@ async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return STEP_TYPE
 
 async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text.lower()
-    if "store" in text or "commerce" in text:
-        app_type = "store"
-    elif "crypto" in text or "staking" in text:
-        app_type = "crypto"
-    elif "booking" in text or "service" in text:
-        app_type = "booking"
+    chosen = update.message.text.strip()
+    if context.user_data.get("awaiting_custom_type"):
+        context.user_data["build_data"]["type"] = "custom"
+        context.user_data["build_data"]["custom_type"] = chosen[:80]
+        context.user_data["awaiting_custom_type"] = False
+        app_type = "custom"
     else:
-        app_type = "portfolio"
+        text = chosen.lower()
+        mapping = [
+            ("store", ("store", "commerce", "shop")),
+            ("crypto", ("crypto", "staking")),
+            ("booking", ("booking",)),
+            ("portfolio", ("portfolio",)),
+            ("agency", ("agency", "business")),
+            ("restaurant", ("restaurant", "food")),
+            ("real_estate", ("real estate", "property")),
+            ("education", ("education", "course")),
+            ("events", ("event", "ticket")),
+            ("saas", ("saas", "web app")),
+            ("fitness", ("fitness", "wellness")),
+            ("blog", ("blog", "magazine")),
+        ]
+        app_type = next((kind for kind, words in mapping if any(word in text for word in words)), None)
+        if "custom" in text:
+            context.user_data["awaiting_custom_type"] = True
+            await update.message.reply_text("Describe your website idea (for example: travel platform, online community, job board, NGO, marketplace):", reply_markup=ReplyKeyboardRemove())
+            return STEP_TYPE
+        if not app_type:
+            app_type = "custom"
+            context.user_data["build_data"]["custom_type"] = chosen[:80]
+        context.user_data["build_data"]["type"] = app_type
 
-    context.user_data["build_data"]["type"] = app_type
-    await update.message.reply_text(
-        "✏️ **Step 2 of 5: App Name / Title**\n\n"
-        "What is the name of your brand or Mini-App?\n"
-        "_(Example: `Gemi Wears Store` or `Alpha Vault`)_",
-        reply_markup=ReplyKeyboardRemove(),
-        parse_mode="Markdown"
-    )
+    title_labels = {"store":"Store Name","crypto":"Crypto Platform Name","booking":"Booking Business Name","portfolio":"Portfolio Name"}
+    label = title_labels.get(app_type, (context.user_data["build_data"].get("custom_type") or app_type.replace("_"," ").title()) + " Name")
+    title_options = {
+        "store":["Gemi Wears Store","Urban Threads","The Style House","Everyday Finds"],
+        "crypto":["Alpha Vault","NovaChain","CoinSphere","Digital Asset Hub"],
+        "booking":["Luxe Appointment Studio","Prime Appointments","QuickBook Studio","The Booking Desk"],
+        "portfolio":["Creative Studio","The Workfolio","Pixel & Proof","My Professional Profile"],
+        "agency":["Northstar Creative","Mosaic Media House","The Growth Studio","Brightline Agency"],
+        "restaurant":["Savor & Co.","The Olive Table","Ember Kitchen","Fork & Flame"],
+        "real_estate":["Haven Properties","KeyStone Realty","UrbanNest Homes","The Property Collective"],
+        "education":["BrightPath Academy","SkillSpring","The Learning Hub","NextStep Institute"],
+        "events":["Gather & Glow","The Event Edit","Moments Collective","Elevate Experiences"],
+        "saas":["Orbit Workspace","FlowPilot","Nexa Suite","Workwise"],
+        "fitness":["Pulse Fitness Studio","Form & Function","Peak Performance Club","Stronger Everyday"],
+        "blog":["The Daily Edit","Open Notebook","The Perspective Journal","Modern Dispatch"],
+        "custom":["The Foundry","Northstar Studio","Mosaic Collective","Goodroot"],
+    }
+    keyboard = [[name] for name in title_options.get(app_type, title_options["custom"])]
+    keyboard.append(["✍️ Enter my own name"])
+    await update.message.reply_text(f"✏️ **Step 2 of 5: {label}**\n\nChoose a name idea or enter your own:", reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True), parse_mode="Markdown")
     return STEP_TITLE
 
+DESC_OPTIONS = {
+    "store": [
+        "Premium products made for everyday style.",
+        "Discover quality products at great prices.",
+        "Your destination for unique finds and everyday essentials.",
+        "A carefully curated collection, made for you.",
+        "Shop the latest trends and timeless favourites.",
+        "Quality, value and style come together here.",
+        "Find products that fit your lifestyle.",
+        "Thoughtful choices. Great products. Better shopping.",
+        "Explore our collection and discover something special.",
+        "Everything you need, all in one place."
+    ],
+    "crypto": [
+        "Explore digital assets and staking opportunities in one place.",
+        "Discover and track a wide range of cryptocurrencies.",
+        "Your hub for digital assets, portfolio insights and crypto tools.",
+        "Stay informed and explore the evolving world of digital finance.",
+        "A smarter starting point for your crypto journey.",
+        "Explore market opportunities across the digital asset space.",
+        "Discover crypto projects and keep your portfolio in view.",
+        "Your gateway to cryptocurrency information and insights.",
+        "Navigate digital assets with useful tools and clear information.",
+        "Explore the possibilities of blockchain and digital currencies."
+    ],
+    "booking": [
+        "Book trusted services quickly and conveniently.",
+        "Simple online booking for services that fit your schedule.",
+        "Quality services, easy scheduling and a smooth experience.",
+        "Making it easier to plan, book and enjoy your appointments.",
+        "Reliable service, convenient booking and personal attention.",
+        "Find the right service and request an appointment with ease.",
+        "Your time matters. Booking your next appointment should be simple.",
+        "Professional services, organised around your schedule.",
+        "A convenient way to connect with the services you need.",
+        "Book with confidence and let us take care of the details."
+    ],
+    "portfolio": [
+        "A showcase of my skills, projects and professional journey.",
+        "Building thoughtful solutions through creativity and technology.",
+        "Explore my work, experience and the value I bring.",
+        "Creative thinking and practical skills, brought together.",
+        "Selected projects that reflect my passion and expertise.",
+        "Turning ideas into meaningful work and measurable results.",
+        "A closer look at what I do and how I approach every project.",
+        "Driven by curiosity, creativity and continuous improvement.",
+        "Explore the experience, skills and projects behind my work.",
+        "Thoughtful work. Real skills. A commitment to doing better."
+    ],
+    "agency": [
+        "We help ambitious brands turn ideas into meaningful results.",
+        "Creative strategy, thoughtful design and digital solutions.",
+        "Helping businesses grow through ideas that make an impact.",
+        "Your partner for creative thinking and smarter brand growth.",
+        "We build digital experiences that move businesses forward.",
+        "Strategy and creativity working together for your brand.",
+        "Practical solutions for brands ready for their next chapter.",
+        "From bold ideas to clear execution, we help make it happen.",
+        "Helping businesses connect with people and stand out.",
+        "Creative solutions shaped around your business goals."
+    ],
+    "restaurant": [
+        "Freshly prepared favourites, made for good moments.",
+        "Discover our menu and enjoy something delicious.",
+        "Good food, warm hospitality and moments worth sharing.",
+        "Bringing flavour and freshness to every table.",
+        "Your next favourite meal is waiting to be discovered.",
+        "Made with care, served with love and enjoyed together.",
+        "A welcoming place for great food and memorable experiences.",
+        "Explore delicious choices for every craving.",
+        "Quality ingredients and satisfying flavours, every day.",
+        "Come hungry. Leave happy."
+    ],
+    "real_estate": [
+        "Find spaces that fit your lifestyle and goals.",
+        "Explore properties and arrange a viewing with our team.",
+        "Helping you find the right place to call home.",
+        "Discover property opportunities with confidence.",
+        "Your next home or investment starts with the right choice.",
+        "Connecting people with spaces and opportunities.",
+        "Explore homes, land and commercial spaces in one place.",
+        "Making your property search clearer and easier.",
+        "Find a space that feels right for your next chapter.",
+        "Property solutions shaped around your needs."
+    ],
+    "education": [
+        "Practical learning for your next big step.",
+        "Build useful skills with flexible learning experiences.",
+        "Learn with purpose and prepare for new opportunities.",
+        "Knowledge and practical skills for a changing world.",
+        "Take the next step in your personal and professional growth.",
+        "Learn at your pace and put new skills into practice.",
+        "Learning experiences designed to help you move forward.",
+        "Unlock your potential through accessible education.",
+        "Build confidence, develop skills and achieve more.",
+        "Your journey to new knowledge and opportunities starts here."
+    ],
+    "events": [
+        "Discover experiences, connect with people and make memories.",
+        "Find your next event and reserve your interest.",
+        "Bringing people together for moments that matter.",
+        "Discover what's happening and be part of the experience.",
+        "Great experiences start with being in the right place.",
+        "Connect, celebrate and create memories with us.",
+        "Your place for exciting events and shared experiences.",
+        "Find events that inspire, entertain and bring people together.",
+        "Make room for new connections and unforgettable moments.",
+        "Be there when something memorable happens."
+    ],
+    "saas": [
+        "Simple digital tools designed to help you work smarter.",
+        "Explore features built around your workflow.",
+        "A better way to organise work and move ideas forward.",
+        "Powerful tools that make everyday tasks easier.",
+        "Helping teams save time and get more done.",
+        "Bring your workflow, tools and team into one place.",
+        "Less busywork. More focus on what matters.",
+        "Flexible technology designed for the way you work.",
+        "Make your processes simpler, clearer and more productive.",
+        "Smart digital solutions for modern teams and businesses."
+    ],
+    "fitness": [
+        "Personalised support for a stronger, healthier routine.",
+        "Find a plan that fits your goals and lifestyle.",
+        "Build strength, improve your wellbeing and keep moving.",
+        "Helping you make progress, one step at a time.",
+        "Training and support to help you become your strongest self.",
+        "Move with purpose and build habits that last.",
+        "Your fitness journey, supported every step of the way.",
+        "Feel stronger, move better and stay consistent.",
+        "Practical fitness support for real-life goals.",
+        "Start where you are. Keep improving. Feel the difference."
+    ],
+    "blog": [
+        "Ideas, stories and perspectives worth your time.",
+        "Explore fresh insights across topics that matter.",
+        "Curious minds, thoughtful stories and useful perspectives.",
+        "A place for ideas, conversations and discoveries.",
+        "Fresh perspectives on the things shaping our world.",
+        "Stories that inform, inspire and make you think.",
+        "Explore conversations and insights worth sharing.",
+        "Your regular dose of ideas, knowledge and inspiration.",
+        "Thoughtful content for curious readers.",
+        "Discover new viewpoints and stay in the conversation."
+    ],
+    "custom": [
+        "A digital experience designed around your idea.",
+        "Tell your story and help visitors take the next step.",
+        "A clear online home for your brand, project or community.",
+        "Built to introduce your idea and connect with your audience.",
+        "Bring your vision online with a website made for your goals.",
+        "A welcoming space to showcase what makes your idea unique.",
+        "Share what you do, what you offer and why it matters.",
+        "A digital platform shaped around your needs.",
+        "Make it easy for people to discover and connect with you.",
+        "Your idea deserves a clear and engaging online presence."
+    ]
+}
+
+ITEM_OPTIONS = {
+    "store":["T-Shirts","Hoodies","Sneakers","Accessories","Bags","Jeans","Watches","Beauty","Home essentials","New arrivals"],
+    "booking":["Consultation","Personal Appointment","Premium Package","Home Service","Express Service","Follow-up Session","Virtual Session","Group Session"],
+    "portfolio":["Graphic Design","Web Development","Data Analytics","Video Editing","UI / UX Design","Project Highlights","Brand Strategy","Photography"],
+    "agency":["Brand Identity","Website Design","Social Media","Digital Marketing","Consulting","Content Production"],
+    "restaurant":["Starters","Main Dishes","Specials","Drinks","Desserts","Family Combos"],
+    "real_estate":["Apartments","Houses","Land","Commercial Property","Short-let","Property Management"],
+    "education":["Beginner Course","Professional Course","Live Classes","Mentorship","Study Materials","Certification"],
+    "events":["Conference","Workshop","Networking","Concert","VIP Access","General Admission"],
+    "saas":["Dashboard","Analytics","Team Workspace","Automation","Integrations","Premium Plan"],
+    "fitness":["Personal Training","Group Classes","Nutrition Coaching","Fitness Assessment","Online Coaching"],
+    "blog":["Featured Stories","Technology","Business","Lifestyle","Interviews","Guides"],
+    "custom":["Our Services","What We Offer","Featured Work","Why Choose Us","About Us","Contact"]
+}
+
+def item_selection_keyboard(context):
+    app_type = context.user_data.get("build_data", {}).get("type", "store")
+    options = context.user_data.get("item_option_values", ITEM_OPTIONS.get(app_type, []))
+    selected = set(context.user_data.get("item_selected", []))
+    keyboard = []
+    row = []
+    for option in options:
+        mark = "☑️" if option in selected else "▫️"
+        row.append(f"{mark} {option}")
+        if len(row) == 2:
+            keyboard.append(row)
+            row = []
+    if row:
+        keyboard.append(row)
+    keyboard.append(["✍️ Add my own", f"✅ Done selecting ({len(selected)})"])
+    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=False)
+
+
+async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    action = query.data or ""
+    if action == "bi:custom":
+        await query.answer()
+        context.user_data["awaiting_custom_item"] = True
+        await query.message.reply_text("Type your own item or service. Separate multiple entries with commas.")
+        return STEP_ITEMS
+    if action == "bi:done":
+        selected = context.user_data.get("item_selected", [])
+        if not selected:
+            await query.answer("Please select at least one option first.", show_alert=True)
+            return STEP_ITEMS
+        app_type = context.user_data.get("build_data", {}).get("type", "store")
+        context.user_data["build_data"]["items"] = ", ".join(selected) if app_type == "store" else selected
+        await query.answer("Your selections are saved.")
+        await query.edit_message_text("✅ Selection complete: " + ", ".join(selected[:12]))
+        await query.message.reply_text("🎨 Step 5: Choose a colour or enter your own HEX colour.", reply_markup=theme_keyboard())
+        return STEP_THEME
+
+    if action.startswith("bi:toggle:") or action.startswith("bi:"):
+        try:
+            index = int(action.rsplit(":", 1)[1])
+            options = context.user_data.get("item_option_values", [])
+            if not 0 <= index < len(options):
+                await query.answer("That option is no longer available. Please restart this step.", show_alert=True)
+                return STEP_ITEMS
+            value = options[index]
+        except (ValueError, IndexError):
+            await query.answer("Please choose one of the displayed options.", show_alert=True)
+            return STEP_ITEMS
+
+        selected = context.user_data.setdefault("item_selected", [])
+        if value in selected:
+            selected.remove(value)
+            response = f"Removed {value}"
+        else:
+            selected.append(value)
+            response = f"Selected {value}"
+        await query.answer(response)
+        await query.edit_message_reply_markup(reply_markup=item_selection_keyboard(context))
+        return STEP_ITEMS
+
+    await query.answer()
+    return STEP_ITEMS
+
+
+def theme_keyboard():
+    names = list(THEME_PALETTES)
+    keyboard = []
+    for index in range(0, len(names), 2):
+        keyboard.append([f"🎨 {THEME_PALETTES[name]['label']}" for name in names[index:index + 2]])
+    keyboard.append(["🌈 Choose my own HEX colour"])
+    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=True)
+
 async def build_step_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data["build_data"]["title"] = update.message.text.strip()
+    chosen_title = update.message.text.strip()
+    if chosen_title == "✍️ Enter my own name":
+        await update.message.reply_text("Type the name you want displayed on your Mini-App:", reply_markup=ReplyKeyboardRemove())
+        return STEP_TITLE
+    context.user_data["build_data"]["title"] = chosen_title
+    app_type = context.user_data["build_data"].get("type", "store")
+    keyboard = [[option] for option in DESC_OPTIONS.get(app_type, DESC_OPTIONS["custom"])]
+    keyboard.append(["✍️ Write my own description"])
     await update.message.reply_text(
-        "📝 **Step 3 of 5: Short Description / Tagline**\n\n"
-        "Enter a short tagline that appears under your title:\n"
-        "_(Example: `Luxury streetwear delivered nationwide`)_",
+        "📝 **Step 3 of 5: Description / Tagline**\n\nChoose a suggested description, or write your own:",
+        reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
         parse_mode="Markdown"
     )
     return STEP_DESC
 
 async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data["build_data"]["desc"] = update.message.text.strip()
+    chosen = update.message.text.strip()
+    if chosen == "✍️ Write my own description":
+        context.user_data["awaiting_custom_desc"] = True
+        await update.message.reply_text("Type your own description or tagline:", reply_markup=ReplyKeyboardRemove())
+        return STEP_DESC
+    context.user_data["build_data"]["desc"] = chosen
+    context.user_data["awaiting_custom_desc"] = False
     app_type = context.user_data["build_data"].get("type", "store")
 
-    if app_type == "store":
-        prompt_hint = "List your products separated by commas:\n_(Example: `Cargo Pants - $45, Graphic Tee - $25, Cap - $15`)_"
-    elif app_type == "crypto":
-        prompt_hint = "List the tokens/pools separated by commas:\n_(Example: `TON, BTC, ETH, USDT`)_"
-    elif app_type == "booking":
-        prompt_hint = "List your services & prices separated by commas:\n_(Example: `Haircut - $20, Beard Trim - $10, VIP Package - $40`)_"
-    else:
-        prompt_hint = "List 3 highlights or services separated by commas:\n_(Example: `Graphic Design, Video Editing, Data Analytics`)_"
+    if app_type == "crypto":
+        try:
+            catalogue = await asyncio.to_thread(fetch_coingecko_coin_catalogue)
+        except Exception as exc:
+            print(f"[!] CoinGecko catalogue unavailable: {exc}")
+            catalogue = []
+        if catalogue:
+            context.user_data["coin_catalogue"] = catalogue
+            context.user_data["coin_selected"] = set()
+            context.user_data["coin_page"] = 0
+            await update.message.reply_text(
+                f"🪙 **Step 4 of 5: Choose Crypto Assets**\n\nCoinGecko returned {len(catalogue):,} supported coins and tokens. Select individual assets, or choose **Select All Supported Coins**. Browse using the page buttons.",
+                reply_markup=crypto_coin_keyboard(context),
+                parse_mode="Markdown"
+            )
+            return STEP_ITEMS
 
+    if app_type == "crypto":
+        step_label = "Assets / Staking Pools"
+        options = ["Bitcoin (BTC)", "Ethereum (ETH)", "Solana (SOL)", "BNB (BNB)", "XRP (XRP)", "Dogecoin (DOGE)"]
+    else:
+        step_label = {"store": "Products", "booking": "Bookable Services", "portfolio": "Skills / Portfolio Highlights"}.get(app_type, "Services, features or content")
+        options = ITEM_OPTIONS.get(app_type, ["Featured service", "About us", "Contact", "Our story", "Why choose us", "Get started"])
+    context.user_data["item_selected"] = []
+    context.user_data["item_option_values"] = options
     await update.message.reply_text(
-        f"📦 **Step 4 of 5: Content & Items**\n\n{prompt_hint}",
+        f"📦 **Step 4 of 5: {step_label}**\n\nTap as many suggestions as you want. Choose **Add my own** to type your own entries, or **Done selecting** to continue.",
+        reply_markup=item_selection_keyboard(context),
         parse_mode="Markdown"
     )
     return STEP_ITEMS
 
-async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data["build_data"]["items"] = update.message.text.strip()
-    keyboard = [
-        ["🟢 Emerald Green", "🔵 Cyber Blue"],
-        ["🟣 Neon Purple", "🟡 Gold Luxury"],
-    ]
-    await update.message.reply_text(
-        "🎨 **Step 5 of 5: Pick a Color Theme**\n\n"
-        "Choose the accent style for your Mini-App:",
-        reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
-        parse_mode="Markdown"
+
+def fetch_coingecko_coin_catalogue():
+    global COINGECKO_COIN_CATALOGUE, COINGECKO_CATALOGUE_FETCHED_AT
+    if COINGECKO_COIN_CATALOGUE and time.time() - COINGECKO_CATALOGUE_FETCHED_AT < 21600:
+        return COINGECKO_COIN_CATALOGUE
+    response = requests.get(
+        "https://api.coingecko.com/api/v3/coins/list",
+        params={"include_platform": "false"},
+        headers={"accept": "application/json"},
+        timeout=25,
     )
-    return STEP_THEME
+    response.raise_for_status()
+    payload = response.json()
+    catalogue = [
+        {"id": str(item.get("id", "")), "name": str(item.get("name", "")), "symbol": str(item.get("symbol", "")).upper()}
+        for item in payload if item.get("id") and item.get("name") and item.get("symbol")
+    ]
+    catalogue.sort(key=lambda item: (item["name"].casefold(), item["symbol"], item["id"]))
+    COINGECKO_COIN_CATALOGUE = catalogue
+    COINGECKO_CATALOGUE_FETCHED_AT = time.time()
+    return catalogue
+
+
+def crypto_coin_keyboard(context: ContextTypes.DEFAULT_TYPE):
+    catalogue = context.user_data.get("coin_catalogue", [])
+    selected = context.user_data.get("coin_selected", set())
+    page = context.user_data.get("coin_page", 0)
+    page_size = 12
+    start = page * page_size
+    keyboard = []
+    for index in range(start, min(start + page_size, len(catalogue))):
+        coin = catalogue[index]
+        mark = "☑️" if index in selected else "▫️"
+        keyboard.append([InlineKeyboardButton(
+            f"{mark} {coin['name'][:22]} ({coin['symbol'][:8]})",
+            callback_data=f"cc:t:{index}"
+        )])
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("⬅️ Previous", callback_data="cc:p:prev"))
+    if start + page_size < len(catalogue):
+        nav.append(InlineKeyboardButton("Next ➡️", callback_data="cc:p:next"))
+    if nav:
+        keyboard.append(nav)
+    keyboard.append([InlineKeyboardButton("✅ Select All Supported Coins", callback_data="cc:all")])
+    keyboard.append([InlineKeyboardButton("✍️ Add a custom asset", callback_data="cc:custom")])
+    keyboard.append([
+        InlineKeyboardButton("Clear", callback_data="cc:clear"),
+        InlineKeyboardButton(f"Done ({len(selected):,})", callback_data="cc:done")
+    ])
+    return InlineKeyboardMarkup(keyboard)
+
+
+async def crypto_coin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    catalogue = context.user_data.get("coin_catalogue", [])
+    if not catalogue:
+        await query.answer("Coin catalogue unavailable. Restart /build.", show_alert=True)
+        return ConversationHandler.END
+    selected = context.user_data.setdefault("coin_selected", set())
+    action = query.data
+    if action == "cc:done" and not selected:
+        await query.answer("Select at least one coin, or use Select All.", show_alert=True)
+        return STEP_ITEMS
+    await query.answer()
+    if action.startswith("cc:t:"):
+        index = int(action.rsplit(":", 1)[1])
+        if 0 <= index < len(catalogue):
+            if index in selected:
+                selected.remove(index)
+            else:
+                selected.add(index)
+    elif action == "cc:all":
+        selected.clear()
+        selected.update(range(len(catalogue)))
+    elif action == "cc:clear":
+        selected.clear()
+    elif action == "cc:p:prev":
+        context.user_data["coin_page"] = max(0, context.user_data.get("coin_page", 0) - 1)
+    elif action == "cc:p:next":
+        max_page = max(0, (len(catalogue) - 1) // 12)
+        context.user_data["coin_page"] = min(max_page, context.user_data.get("coin_page", 0) + 1)
+    elif action == "cc:custom":
+        context.user_data["awaiting_custom_coin"] = True
+        await query.message.reply_text("Type a coin or token name and symbol (for example: MyToken - MTK). You can add more than one, separated by commas.")
+        return STEP_ITEMS
+    elif action == "cc:done":
+        context.user_data["build_data"]["items"] = [catalogue[i] for i in sorted(selected)]
+        await query.edit_message_text(f"✅ Selected {len(selected):,} supported crypto assets.")
+        await query.message.reply_text("🎨 Choose a colour or enter your own HEX colour:", reply_markup=theme_keyboard())
+        context.user_data.pop("coin_catalogue", None)
+        context.user_data.pop("coin_selected", None)
+        context.user_data.pop("coin_page", None)
+        return STEP_THEME
+    await query.edit_message_reply_markup(reply_markup=crypto_coin_keyboard(context))
+    return STEP_ITEMS
+
+
+async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chosen = update.message.text.strip()
+
+    if context.user_data.get("awaiting_custom_coin"):
+        additions = []
+        for value in [part.strip() for part in chosen.split(",") if part.strip()]:
+            if " - " in value:
+                name, symbol = [part.strip() for part in value.split(" - ", 1)]
+            else:
+                name, symbol = value, value.upper()
+            additions.append({"id": symbol.lower(), "name": name, "symbol": symbol.upper()})
+        context.user_data.setdefault("build_data", {}).setdefault("items", []).extend(additions)
+        context.user_data["awaiting_custom_coin"] = False
+        await update.message.reply_text("🎨 Choose a colour or enter your own HEX colour:", reply_markup=theme_keyboard())
+        return STEP_THEME
+
+    if context.user_data.get("awaiting_custom_item"):
+        values = [value.strip() for value in chosen.split(",") if value.strip()]
+        selected = context.user_data.setdefault("item_selected", [])
+        for value in values:
+            if value not in selected:
+                selected.append(value)
+        context.user_data["awaiting_custom_item"] = False
+        await update.message.reply_text(
+            "Added your entries. Tap more options or press Done selecting.",
+            reply_markup=item_selection_keyboard(context)
+        )
+        return STEP_ITEMS
+
+    if chosen == "✍️ Add my own":
+        context.user_data["awaiting_custom_item"] = True
+        await update.message.reply_text(
+            "Type your own items or services, separated by commas:",
+            reply_markup=ReplyKeyboardRemove()
+        )
+        return STEP_ITEMS
+
+    if chosen.startswith("✅ Done selecting"):
+        selected = context.user_data.get("item_selected", [])
+        if not selected:
+            await update.message.reply_text(
+                "Please select at least one option before continuing.",
+                reply_markup=item_selection_keyboard(context)
+            )
+            return STEP_ITEMS
+        app_type = context.user_data.get("build_data", {}).get("type", "store")
+        context.user_data["build_data"]["items"] = ", ".join(selected) if app_type == "store" else selected
+        await update.message.reply_text(
+            "✅ Selection complete: " + ", ".join(selected[:12]),
+            reply_markup=ReplyKeyboardRemove()
+        )
+        await update.message.reply_text(
+            "🎨 Step 5: Choose a colour or enter your own HEX colour.",
+            reply_markup=theme_keyboard()
+        )
+        return STEP_THEME
+
+    options = context.user_data.get("item_option_values", [])
+    matched = None
+    for option in options:
+        if chosen == f"☑️ {option}" or chosen == f"▫️ {option}":
+            matched = option
+            break
+
+    if matched is not None:
+        selected = context.user_data.setdefault("item_selected", [])
+        if matched in selected:
+            selected.remove(matched)
+        else:
+            selected.append(matched)
+        await update.message.reply_text(
+            f"{'Selected' if matched in selected else 'Removed'}: {matched}",
+            reply_markup=item_selection_keyboard(context)
+        )
+        return STEP_ITEMS
+
+    values = [value.strip() for value in chosen.split(",") if value.strip()]
+    selected = context.user_data.setdefault("item_selected", [])
+    for value in values:
+        if value not in selected:
+            selected.append(value)
+    await update.message.reply_text(
+        "Added your custom entries. Tap more options or press Done selecting.",
+        reply_markup=item_selection_keyboard(context)
+    )
+    return STEP_ITEMS
+
 
 async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text.lower()
-    if "blue" in text:
-        theme = "blue"
-    elif "purple" in text:
-        theme = "purple"
-    elif "gold" in text or "yellow" in text:
-        theme = "gold"
+    chosen = update.message.text.strip()
+    if chosen == "🌈 Choose my own HEX colour":
+        context.user_data["awaiting_custom_hex"] = True
+        await update.message.reply_text("Enter a HEX colour such as #FF6B6B or #123ABC:", reply_markup=ReplyKeyboardRemove())
+        return STEP_THEME
+    if context.user_data.get("awaiting_custom_hex"):
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", chosen):
+            await update.message.reply_text("That HEX colour is invalid. Enter six digits after #, for example #FF6B6B.")
+            return STEP_THEME
+        build_data = context.user_data.get("build_data", {})
+        build_data["theme_hex"] = chosen
+        build_data["theme"] = "custom"
+        context.user_data["awaiting_custom_hex"] = False
     else:
-        theme = "emerald"
-
-    build_data = context.user_data.get("build_data", {})
-    build_data["theme"] = theme
+        theme = next((key for key, value in THEME_PALETTES.items() if value["label"].lower() in chosen.lower()), "emerald")
+        build_data = context.user_data.get("build_data", {})
+        build_data["theme"] = theme
+        build_data.pop("theme_hex", None)
 
     status_msg = await update.message.reply_text(
         "⚡ Building and deploying your custom Mini-App...",
@@ -427,8 +1741,14 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with open(file_path, "w", encoding="utf-8") as f:
             f.write(html_code)
 
+        # Upload before announcing success so every newly generated site is backed up.
+        await asyncio.to_thread(upload_site_to_supabase, site_id, html_code)
+
         user_id = update.effective_user.id
-        USER_WEB_PROJECTS[user_id] = {"site_id": site_id, "html": html_code}
+        USER_WEB_PROJECTS.setdefault(user_id, []).append({"site_id": site_id, "title": build_data.get("title", "Untitled"), "type": build_data.get("type", "store")})
+        projects = load_saved_projects()
+        projects.append({"site_id": site_id, "user_id": int(user_id), "title": str(build_data.get("title", "Untitled"))[:100], "type": str(build_data.get("type", "store"))[:30], "build_data": build_data, "created_at": int(time.time())})
+        save_saved_projects(projects)
 
         base_url = os.getenv("RENDER_EXTERNAL_URL", "https://your-app-name.onrender.com").rstrip("/")
         live_url = f"{base_url}/apps/{site_id}"
@@ -437,7 +1757,7 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
             [InlineKeyboardButton("🚀 Open Live Mini-App", web_app={"url": live_url})],
             [InlineKeyboardButton("🌐 Open in External Browser", url=live_url)]
         ]
-        await status_msg.edit_text(
+        await update.message.reply_text(
             f"✅ **{build_data.get('title')} is Live!**\n\n"
             f"🔗 **URL:** `{live_url}`\n"
             f"Want to build another? Send `/build` anytime.",
@@ -445,21 +1765,29 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
             parse_mode="Markdown"
         )
     except Exception as e:
-        await status_msg.edit_text(f"❌ Build failed: {e}")
+        print(f"[!] Mini-App build failed: {e}")
+        await update.message.reply_text(f"❌ Build failed: {e}")
 
     return ConversationHandler.END
 
 async def build_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data.pop("build_data", None)
-    await update.message.reply_text("❌ Mini-App builder cancelled.", reply_markup=ReplyKeyboardRemove())
+    # Clear the active wizard data so the next /build starts cleanly.
+    for key in ("build_data", "awaiting_custom_type", "awaiting_custom_items",
+                "awaiting_custom_theme", "selected_build_items"):
+        context.user_data.pop(key, None)
+    message = update.effective_message
+    if message:
+        await message.reply_text(
+            "❌ Mini-App builder cancelled. You can start again with /build.",
+            reply_markup=ReplyKeyboardRemove()
+        )
     return ConversationHandler.END
 
 async def tg_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS:
-        return
     await update.message.reply_text(
         "🤖 **Cloud Bot & Interactive Web Studio**\n\n"
         "🛠 `/build` — Launch step-by-step Mini-App Builder\n"
+        "📚 `/myapps` — View your saved Mini-Apps\n"
         "❌ `/cancel` — Cancel active builder wizard\n"
         "💵 `/crypto <ticker>` — Crypto Spot Price\n"
         "ℹ️ `/help` — Show commands",
@@ -467,8 +1795,6 @@ async def tg_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 async def tg_crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if ALLOWED_USERS and str(update.effective_user.id) not in ALLOWED_USERS:
-        return
     symbol = context.args[0] if context.args else "bitcoin"
     price = fetch_pair_price(symbol, "crypto")
     if price:

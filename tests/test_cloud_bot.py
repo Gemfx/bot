@@ -1,0 +1,302 @@
+import unittest
+from unittest.mock import patch
+
+import cloud_bot
+
+
+class MiniAppSafetyTests(unittest.TestCase):
+    def test_owner_check_rejects_unknown_user(self):
+        self.assertFalse(cloud_bot.is_telegram_owner("unlisted-user"))
+
+    def test_owner_check_accepts_configured_owner(self):
+        cloud_bot.TELEGRAM_OWNER_IDS.add("test-owner")
+        try:
+            self.assertTrue(cloud_bot.is_telegram_owner("test-owner"))
+        finally:
+            cloud_bot.TELEGRAM_OWNER_IDS.discard("test-owner")
+
+    def test_invalid_site_ids_are_rejected_before_storage_access(self):
+        with patch.object(cloud_bot, "supabase_storage_request") as storage:
+            for site_id in ("../escape", "bad/id", "", "a" * 101):
+                with self.subTest(site_id=site_id):
+                    with self.assertRaises(ValueError):
+                        cloud_bot.download_site_from_supabase(site_id)
+            storage.assert_not_called()
+
+    def test_renderer_escapes_custom_content_and_preserves_controls(self):
+        html = cloud_bot.render_interactive_webapp({
+            "type": "portfolio",
+            "title": '<script>alert("x")</script>',
+            "headline": '<img src=x onerror=alert(1)>',
+            "primary_cta": '<b>Contact</b>',
+            "items": ["Design", "Development"],
+        })
+        self.assertNotIn('<script>alert("x")</script>', html)
+        self.assertNotIn('<img src=x onerror=alert(1)>', html)
+        self.assertIn("&lt;script&gt;", html)
+        self.assertIn("&lt;img", html)
+        self.assertIn("Design", html)
+        self.assertIn("Development", html)
+
+    def test_invalid_custom_theme_colour_falls_back_safely(self):
+        html = cloud_bot.render_interactive_webapp({
+            "type": "store",
+            "theme_hex": "red; background:url(javascript:alert(1))",
+        })
+        self.assertIn("--accent:#10b981", html)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
+
+
+class _FakeTelegramBot:
+    def __init__(self):
+        self.messages = []
+
+    async def send_message(self, **kwargs):
+        self.messages.append(kwargs)
+
+
+class _FakeTelegramApp:
+    def __init__(self):
+        self.bot = _FakeTelegramBot()
+
+
+def _request_from_ip(ip="203.0.113.10"):
+    from starlette.requests import Request
+
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/site-request",
+        "raw_path": b"/api/site-request",
+        "query_string": b"",
+        "headers": [],
+        "client": (ip, 12345),
+        "server": ("testserver", 80),
+    }
+    return Request(scope)
+
+
+class WebsiteRequestEndpointTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.old_owners = cloud_bot.TELEGRAM_OWNER_IDS
+        self.old_app = cloud_bot.tg_app_global
+        self.old_limits = cloud_bot.SITE_REQUEST_RATE_LIMIT
+        cloud_bot.TELEGRAM_OWNER_IDS = {"12345"}
+        cloud_bot.tg_app_global = _FakeTelegramApp()
+        cloud_bot.SITE_REQUEST_RATE_LIMIT = {}
+
+    def tearDown(self):
+        cloud_bot.TELEGRAM_OWNER_IDS = self.old_owners
+        cloud_bot.tg_app_global = self.old_app
+        cloud_bot.SITE_REQUEST_RATE_LIMIT = self.old_limits
+
+    async def test_external_request_is_forwarded_to_configured_owner(self):
+        result = await cloud_bot.submit_site_request(
+            {
+                "title": "Demo Store",
+                "type": "store_checkout",
+                "customer": {"name": "Ada", "contact": "ada@example.com"},
+                "items": [{"name": "T-shirt", "quantity": 2, "price": "₦5,000"}],
+            },
+            _request_from_ip(),
+        )
+        self.assertEqual(result, {"ok": True})
+        messages = cloud_bot.tg_app_global.bot.messages
+        self.assertEqual(len(messages), 1)
+        self.assertEqual(messages[0]["chat_id"], 12345)
+        self.assertIn("Demo Store", messages[0]["text"])
+        self.assertIn("2 × T-shirt", messages[0]["text"])
+
+    async def test_external_request_requires_customer_details_or_items(self):
+        with self.assertRaises(cloud_bot.HTTPException) as raised:
+            await cloud_bot.submit_site_request(
+                {"title": "Demo Store", "customer": {}, "items": []},
+                _request_from_ip(),
+            )
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertEqual(cloud_bot.tg_app_global.bot.messages, [])
+
+    async def test_external_request_is_rate_limited_after_five_requests(self):
+        payload = {"customer": {"name": "Customer"}}
+        for _ in range(5):
+            await cloud_bot.submit_site_request(payload, _request_from_ip())
+        with self.assertRaises(cloud_bot.HTTPException) as raised:
+            await cloud_bot.submit_site_request(payload, _request_from_ip())
+        self.assertEqual(raised.exception.status_code, 429)
+        self.assertEqual(len(cloud_bot.tg_app_global.bot.messages), 5)
+
+    async def test_external_request_returns_service_unavailable_without_delivery_setup(self):
+        cloud_bot.tg_app_global = None
+        with self.assertRaises(cloud_bot.HTTPException) as raised:
+            await cloud_bot.submit_site_request(
+                {"customer": {"name": "Customer"}},
+                _request_from_ip(),
+            )
+        self.assertEqual(raised.exception.status_code, 503)
+
+    async def test_expired_edit_preview_is_removed_and_rejected(self):
+        cloud_bot.EDIT_PREVIEW_DRAFTS["expired-test"] = {
+            "html": "<p>preview</p>",
+            "expires_at": 0,
+        }
+        with self.assertRaises(cloud_bot.HTTPException) as raised:
+            cloud_bot.get_active_edit_preview("expired-test")
+        self.assertEqual(raised.exception.status_code, 404)
+        self.assertNotIn("expired-test", cloud_bot.EDIT_PREVIEW_DRAFTS)
+
+
+
+class StorageReliabilityTests(unittest.TestCase):
+    def test_site_upload_verifies_the_saved_html(self):
+        with patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \
+             patch.object(cloud_bot, "supabase_storage_request") as storage, \
+             patch.object(cloud_bot, "download_site_from_supabase", return_value="<html>ok</html>"):
+            cloud_bot.upload_site_to_supabase("app_test123", "<html>ok</html>")
+        storage.assert_called_once()
+        self.assertEqual(storage.call_args.args[:2], ("POST", "sites/app_test123.html"))
+
+    def test_site_upload_fails_if_read_after_write_does_not_match(self):
+        with patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \
+             patch.object(cloud_bot, "supabase_storage_request"), \
+             patch.object(cloud_bot, "download_site_from_supabase", return_value="<html>old</html>"):
+            with self.assertRaisesRegex(RuntimeError, "verification failed"):
+                cloud_bot.upload_site_to_supabase("app_test123", "<html>new</html>")
+
+    def test_missing_local_site_is_restored_atomically_from_storage(self):
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            old_dir = cloud_bot.GENERATED_SITES_DIR
+            cloud_bot.GENERATED_SITES_DIR = folder
+            try:
+                with patch.object(cloud_bot, "download_site_from_supabase", return_value="<html>restored</html>"):
+                    restored = cloud_bot.ensure_site_file_available("app_restore")
+                with open(restored, encoding="utf-8") as handle:
+                    self.assertEqual(handle.read(), "<html>restored</html>")
+                self.assertFalse(os.path.exists(restored + ".restore.tmp"))
+            finally:
+                cloud_bot.GENERATED_SITES_DIR = old_dir
+
+    def test_transient_storage_error_is_retried_and_then_succeeds(self):
+        import requests
+
+        response = unittest.mock.Mock()
+        response.status_code = 200
+        response.content = b"ok"
+        response.raise_for_status.return_value = None
+        with patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \
+             patch.object(cloud_bot, "SUPABASE_URL", "https://storage.example"), \
+             patch.object(cloud_bot, "SUPABASE_SERVICE_ROLE_KEY", "test-key"), \
+             patch.object(cloud_bot.requests, "request") as request_mock, \
+             patch.object(cloud_bot.time, "sleep"):
+            request_mock.side_effect = [requests.ConnectionError("temporary"), response]
+            result = cloud_bot.supabase_storage_request("GET", "sites/app_test.html")
+        self.assertIs(result, response)
+        self.assertEqual(request_mock.call_count, 2)
+
+    def test_client_storage_error_is_not_retried(self):
+        import requests
+
+        response = unittest.mock.Mock()
+        response.status_code = 400
+        error = requests.HTTPError("bad request", response=response)
+        response.raise_for_status.side_effect = error
+        with patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \
+             patch.object(cloud_bot, "SUPABASE_URL", "https://storage.example"), \
+             patch.object(cloud_bot, "SUPABASE_SERVICE_ROLE_KEY", "test-key"), \
+             patch.object(cloud_bot.requests, "request") as request_mock, \
+             patch.object(cloud_bot.time, "sleep"):
+            request_mock.return_value = response
+            with self.assertRaises(requests.HTTPError):
+                cloud_bot.supabase_storage_request("GET", "sites/app_test.html")
+        self.assertEqual(request_mock.call_count, 1)
+
+
+class DashboardAccessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_dashboard_callback_rejects_non_owner_before_loading_projects(self):
+        class FakeQuery:
+            data = "appdash:delete:app_private"
+            from_user = type("User", (), {"id": 999999})()
+            async def answer(self, *args, **kwargs):
+                self.answered = True
+
+        query = FakeQuery()
+        update = type("Update", (), {"callback_query": query, "effective_user": query.from_user})()
+        context = type("Context", (), {"user_data": {}})()
+        with patch.object(cloud_bot, "is_telegram_owner", return_value=False), \
+             patch.object(cloud_bot, "load_saved_projects") as load_projects:
+            await cloud_bot.tg_app_dashboard_callback(update, context)
+        load_projects.assert_not_called()
+        self.assertTrue(query.answered)
+
+
+
+class DirectEditPersistenceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_direct_edit_persists_the_mutated_project_list_without_reloading_stale_data(self):
+        project = {
+            "site_id": "app_test123",
+            "user_id": 12345,
+            "title": "Before",
+            "type": "store",
+            "build_data": {"type": "store", "title": "Before", "items": ["Item"]},
+        }
+        projects = [project]
+        message = type("Message", (), {})()
+        async def reply_text(*args, **kwargs):
+            return type("Status", (), {"edit_text": self._edit_text})()
+        message.reply_text = reply_text
+        async def edit_text(*args, **kwargs):
+            return None
+        self._edit_text = edit_text
+        update = type("Update", (), {
+            "effective_user": type("User", (), {"id": 12345})(),
+            "message": message,
+        })()
+        context = type("Context", (), {"args": ["app_test123", "title", "After"]})()
+        with patch.object(cloud_bot, "is_telegram_owner", return_value=True), \
+             patch.object(cloud_bot, "load_saved_projects", return_value=projects), \
+             patch.object(cloud_bot, "render_interactive_webapp", return_value="<html>updated</html>"), \
+             patch.object(cloud_bot, "upload_site_to_supabase"), \
+             patch.object(cloud_bot, "save_saved_projects") as save_projects, \
+             patch("builtins.open", unittest.mock.mock_open()):
+            await cloud_bot.tg_edit(update, context)
+        self.assertEqual(project["title"], "After")
+        save_projects.assert_called_once_with(projects)
+
+
+
+class PublicEndpointExposureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_public_mining_status_does_not_return_private_account_responses(self):
+        original = cloud_bot.MINING_STATUS_STORE
+        cloud_bot.MINING_STATUS_STORE = {
+            "Account-1": {
+                "@private_bot": {
+                    "status": "READY TO CLAIM",
+                    "last_response": "private account message",
+                    "timestamp": 123,
+                }
+            }
+        }
+        try:
+            result = await cloud_bot.get_mining_status()
+        finally:
+            cloud_bot.MINING_STATUS_STORE = original
+        self.assertEqual(result, {"status": "online"})
+        self.assertNotIn("accounts", result)
+        self.assertNotIn("private account message", str(result))
+
+    def test_telegram_api_credentials_are_not_filled_with_embedded_defaults(self):
+        with patch.object(cloud_bot, "TELEGRAM_API_ID", 0), \
+             patch.object(cloud_bot, "TELEGRAM_API_HASH", ""):
+            self.assertFalse(cloud_bot.telegram_session_credentials_configured())
+
+    def test_telegram_session_requires_both_real_api_credentials(self):
+        with patch.object(cloud_bot, "TELEGRAM_API_ID", 123456), \
+             patch.object(cloud_bot, "TELEGRAM_API_HASH", "configured-test-hash"):
+            self.assertTrue(cloud_bot.telegram_session_credentials_configured())
