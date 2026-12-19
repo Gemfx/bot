@@ -586,7 +586,7 @@ class BuildErrorPrivacyTests(unittest.IsolatedAsyncioTestCase):
         context = SimpleNamespace(user_data={"build_data": {"type": "store", "title": "Test Store"}})
 
         with patch.object(cloud_bot, "render_interactive_webapp", side_effect=RuntimeError("private storage endpoint details")):
-            await cloud_bot.build_step_theme(update, context)
+            await cloud_bot.publish_built_site(update, context)
 
         replies = [call.args[0] for call in message.reply_text.await_args_list]
         self.assertEqual(len(replies), 2)
