@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 import requests
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, Response
 
 from telegram import Update, BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.ext import (
@@ -458,6 +458,36 @@ async def get_generated_site_html(site_id: str) -> str:
     except Exception as exc:
         print(f"[!] Could not restore Mini-App {site_id} from Supabase: {exc}")
         raise HTTPException(status_code=404, detail="Generated Web App not found in local storage or Supabase.")
+
+
+def build_site_sitemap(site_id: str, base_url: str) -> str:
+    """Build a sitemap for all supported public pages of a generated website."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id):
+        raise HTTPException(status_code=404, detail="Generated Web App not found.")
+    origin = base_url.rstrip("/")
+    urls = [f"{origin}/apps/{site_id}" if page == "home" else f"{origin}/apps/{site_id}/{page}" for page in sorted(SITE_PAGE_SLUGS)]
+    entries = "".join(f"<url><loc>{html_lib.escape(url, quote=True)}</loc></url>" for url in urls)
+    return '<?xml version="1.0" encoding="UTF-8"?>' + '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + entries + "</urlset>"
+
+
+def build_site_robots(site_id: str, base_url: str) -> str:
+    """Return crawler instructions and the generated site's sitemap location."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id):
+        raise HTTPException(status_code=404, detail="Generated Web App not found.")
+    sitemap_url = f"{base_url.rstrip('/')}/apps/{site_id}/sitemap.xml"
+    return f"User-agent: *\\nAllow: /apps/{site_id}\\nSitemap: {sitemap_url}\\n"
+
+
+@api_app.get("/apps/{site_id}/sitemap.xml")
+async def serve_generated_site_sitemap(site_id: str, request: Request):
+    await get_generated_site_html(site_id)
+    return Response(build_site_sitemap(site_id, str(request.base_url)), media_type="application/xml")
+
+
+@api_app.get("/apps/{site_id}/robots.txt")
+async def serve_generated_site_robots(site_id: str, request: Request):
+    await get_generated_site_html(site_id)
+    return Response(build_site_robots(site_id, str(request.base_url)), media_type="text/plain")
 
 
 @api_app.get("/apps/{site_id}", response_class=HTMLResponse)
