@@ -189,6 +189,7 @@ def download_projects_index() -> list:
 
 USER_WEB_PROJECTS = {}
 SITE_REQUEST_RATE_LIMIT = {}
+SITE_REQUEST_IDEMPOTENCY = {}
 COINGECKO_COIN_CATALOGUE = []
 COINGECKO_CATALOGUE_FETCHED_AT = 0
 
@@ -499,6 +500,24 @@ async def submit_site_request(payload: dict, request: Request):
 
     now = time.time()
     client_ip = request.client.host if request.client else "unknown"
+    idempotency_key = request.headers.get("idempotency-key", "").strip()
+    if idempotency_key:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{16,100}", idempotency_key):
+            raise HTTPException(status_code=400, detail="Invalid request reference.")
+        for key, entry in list(SITE_REQUEST_IDEMPOTENCY.items()):
+            if entry["expires_at"] <= now:
+                SITE_REQUEST_IDEMPOTENCY.pop(key, None)
+        request_key = f"{client_ip}:{idempotency_key}"
+        existing = SITE_REQUEST_IDEMPOTENCY.get(request_key)
+        if existing:
+            if existing["status"] == "sent":
+                return {"ok": True, "duplicate": True}
+            raise HTTPException(status_code=409, detail="This request is already being processed.")
+        if len(SITE_REQUEST_IDEMPOTENCY) >= 10000:
+            raise HTTPException(status_code=503, detail="Request service is temporarily busy.")
+        SITE_REQUEST_IDEMPOTENCY[request_key] = {"status": "sending", "expires_at": now + 600}
+    else:
+        request_key = None
     # Expire old entries without clearing active limits for every other client.
     for ip, stamps in list(SITE_REQUEST_RATE_LIMIT.items()):
         active = [stamp for stamp in stamps if now - stamp < 600]
@@ -538,7 +557,11 @@ async def submit_site_request(payload: dict, request: Request):
         except Exception as exc:
             print(f"[!] Could not forward external website request to owner {owner_id}: {exc}")
     if not sent:
+        if request_key:
+            SITE_REQUEST_IDEMPOTENCY.pop(request_key, None)
         raise HTTPException(status_code=502, detail="We couldn't deliver your request right now.")
+    if request_key:
+        SITE_REQUEST_IDEMPOTENCY[request_key]["status"] = "sent"
     return {"ok": True}
 
 
@@ -955,7 +978,8 @@ async function sendRequest(payload, button) {{
   if (button) {{ button.disabled = true; button.textContent = 'Sending…'; button.setAttribute('aria-busy','true'); }}
   try {{
     if (tg && tg.initData) {{ tg.sendData(JSON.stringify(payload)); return true; }}
-    const response = await fetch('/api/site-request', {{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(payload)}});
+    const requestReference = (window.crypto && crypto.randomUUID) ? crypto.randomUUID().replaceAll('-','') : (Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2));
+    const response = await fetch('/api/site-request', {{method:'POST',headers:{{'Content-Type':'application/json','Idempotency-Key':requestReference}},body:JSON.stringify(payload)}});
     if (!response.ok) {{
       let message = 'We could not send your request. Please try again.';
       try {{ const result = await response.json(); if (result.detail) message = result.detail; }} catch (_) {{}}
