@@ -187,6 +187,8 @@ async def lifespan(app: FastAPI):
         )
 
         tg_app_global.add_handler(build_conv)
+        # Keep /cancel available even if the conversation state is missing or stale.
+        tg_app_global.add_handler(CommandHandler(["cancel", "CANCEL"], build_cancel))
         # Route inline-keyboard callbacks globally. ConversationHandler can otherwise
         # swallow callback updates when its current state is out of sync.
         tg_app_global.add_handler(CallbackQueryHandler(crypto_coin_callback, pattern=r"^cc:"))
@@ -1032,8 +1034,16 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return ConversationHandler.END
 
 async def build_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data.pop("build_data", None)
-    await update.message.reply_text("❌ Mini-App builder cancelled.", reply_markup=ReplyKeyboardRemove())
+    # Clear the active wizard data so the next /build starts cleanly.
+    for key in ("build_data", "awaiting_custom_type", "awaiting_custom_items",
+                "awaiting_custom_theme", "selected_build_items"):
+        context.user_data.pop(key, None)
+    message = update.effective_message
+    if message:
+        await message.reply_text(
+            "❌ Mini-App builder cancelled. You can start again with /build.",
+            reply_markup=ReplyKeyboardRemove()
+        )
     return ConversationHandler.END
 
 async def tg_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
