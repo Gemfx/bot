@@ -30,8 +30,7 @@ class TelegramOwnerCommandAccessTests(unittest.IsolatedAsyncioTestCase):
             effective_user=SimpleNamespace(id=12345),
             effective_message=message,
         )
-        with patch.object(cloud_bot, "is_telegram_owner", return_value=False), \\
-             patch.object(cloud_bot, "load_saved_projects") as load_projects:
+        with patch.object(cloud_bot, "is_telegram_owner", return_value=False), patch.object(cloud_bot, "load_saved_projects") as load_projects:
             await cloud_bot.tg_myapps(update, SimpleNamespace())
         message.reply_text.assert_awaited_once()
         load_projects.assert_not_called()
@@ -45,8 +44,7 @@ class TelegramOwnerCommandAccessTests(unittest.IsolatedAsyncioTestCase):
             effective_user=SimpleNamespace(id=12345),
             effective_message=message,
         )
-        with patch.object(cloud_bot, "is_telegram_owner", return_value=False), \\
-             patch.object(cloud_bot, "load_saved_projects") as load_projects:
+        with patch.object(cloud_bot, "is_telegram_owner", return_value=False), patch.object(cloud_bot, "load_saved_projects") as load_projects:
             await cloud_bot.tg_edit(update, SimpleNamespace(args=[]))
         message.reply_text.assert_awaited_once()
         load_projects.assert_not_called()
