@@ -1078,6 +1078,9 @@ async def tg_edit_preview_callback(update: Update, context: ContextTypes.DEFAULT
     if parts[1] == 'discard':
         EDIT_PREVIEW_DRAFTS.pop(token, None); await query.answer('Changes discarded.')
         await query.edit_message_text('Preview discarded. Your saved website was not changed.'); return
+    # Claim the preview synchronously before the first await so two rapid
+    # callbacks cannot both pass the saving check and write the same draft.
+    draft['saving'] = True
     await query.answer('Saving your changes...')
     project_list = load_saved_projects()
     project = next((p for p in project_list if str(p.get('user_id')) == str(user_id) and p.get('site_id') == draft['site_id']), None)
@@ -1087,7 +1090,6 @@ async def tg_edit_preview_callback(update: Update, context: ContextTypes.DEFAULT
         return
     if not project:
         EDIT_PREVIEW_DRAFTS.pop(token, None); await query.edit_message_text('Saved Mini-App not found. Nothing was changed.'); return
-    draft['saving'] = True
     try:
         await asyncio.to_thread(upload_site_to_supabase, draft['site_id'], draft['html'])
         await asyncio.to_thread(write_site_file_atomic, draft['site_id'], draft['html'])
