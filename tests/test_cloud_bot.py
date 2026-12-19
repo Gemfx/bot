@@ -798,7 +798,7 @@ class CommandRateLimitTests(unittest.TestCase):
     def test_missing_user_is_rejected(self):
         self.assertFalse(cloud_bot.allow_command_request("telegram", None, "crypto"))
 
-class ContactValidationTests(unittest.TestCase):
+class ContactValidationTests(unittest.IsolatedAsyncioTestCase):
     def test_contact_validator_accepts_email_and_international_phone(self):
         self.assertTrue(cloud_bot.is_valid_contact("customer@example.com"))
         self.assertTrue(cloud_bot.is_valid_contact("+234 801 234 5678"))

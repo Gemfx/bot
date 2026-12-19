@@ -574,7 +574,7 @@ def is_valid_contact(value: str) -> bool:
     email_pattern = r"[A-Za-z0-9.!#$%&'*+/=?^_\`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+"
     if re.fullmatch(email_pattern, value):
         return True
-    phone_pattern = r"\+?[0-9][0-9\s().-]{5,18}"
+    phone_pattern = r"\+?(?:[0-9]|\([0-9]{1,4}\))[0-9\s().-]{4,17}"
     if not re.fullmatch(phone_pattern, value):
         return False
     digit_count = len(re.sub(r"\D", "", value))
@@ -1113,7 +1113,7 @@ function toast(message) {{ $('toast').textContent=message; $('toast').classList.
 let requestInFlight = false;
 function isValidContact(value) {{
   const emailPattern=/^[A-Za-z0-9.!#$%&'*+\/=?^_\`{{|}}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{{0,61}}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{{0,61}}[A-Za-z0-9])?)+$/;
-  const phonePattern=/^\+?[0-9][0-9\s().-]{{5,18}}$/;
+  const phonePattern=/^\+?(?:[0-9]|\([0-9]{{1,4}}\))[0-9\s().-]{{4,17}}$/;
   const digits=value.replace(/\D/g,'').length;
   return emailPattern.test(value) || (phonePattern.test(value) && digits>=7 && digits<=15);
 }}
