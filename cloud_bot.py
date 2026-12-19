@@ -332,15 +332,16 @@ def root():
 
 @api_app.get("/apps/{site_id}", response_class=HTMLResponse)
 async def serve_generated_app(site_id: str):
-    safe_id = re.sub(r"[^a-zA-Z0-9_-]", "", site_id)
-    file_path = os.path.join(GENERATED_SITES_DIR, f"{safe_id}.html")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id):
+        raise HTTPException(status_code=404, detail="Generated Web App not found.")
+    file_path = os.path.join(GENERATED_SITES_DIR, f"{site_id}.html")
     if os.path.exists(file_path):
         return FileResponse(file_path, media_type="text/html")
     try:
-        restored_path = await asyncio.to_thread(ensure_site_file_available, safe_id)
+        restored_path = await asyncio.to_thread(ensure_site_file_available, site_id)
         return FileResponse(restored_path, media_type="text/html")
     except Exception as exc:
-        print(f"[!] Could not restore Mini-App {safe_id} from Supabase: {exc}")
+        print(f"[!] Could not restore Mini-App {site_id} from Supabase: {exc}")
         raise HTTPException(status_code=404, detail="Generated Web App not found in local storage or Supabase.")
 
 def get_active_edit_preview(token: str):
@@ -373,51 +374,90 @@ async def get_mining_status():
 
 @api_app.post("/api/site-request")
 async def submit_site_request(payload: dict, request: Request):
-    """Receive website requests submitted from an external browser and forward them to the owner."""
+    """Receive validated website requests submitted from an external browser."""
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Invalid website request.")
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > 16384:
+                raise HTTPException(status_code=413, detail="Request is too large.")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid request size.")
+
+    customer = payload.get("customer", {})
+    if not isinstance(customer, dict):
+        raise HTTPException(status_code=400, detail="Customer details must be an object.")
+    items = payload.get("items", [])
+    if not isinstance(items, list) or len(items) > 30:
+        raise HTTPException(status_code=400, detail="Items must be a list containing no more than 30 entries.")
+
+    def clean_text(value, field, maximum, default=""):
+        if value is None:
+            return default
+        if not isinstance(value, (str, int, float)):
+            raise HTTPException(status_code=400, detail=f"Invalid {field}.")
+        result = str(value).strip()
+        if len(result) > maximum:
+            raise HTTPException(status_code=400, detail=f"{field.title()} is too long.")
+        return result
+
+    customer_name = clean_text(customer.get("name"), "customer name", 100)
+    customer_contact = clean_text(customer.get("contact"), "customer contact", 120)
+    customer_when = clean_text(customer.get("when"), "preferred date/details", 120)
+    customer_message = clean_text(customer.get("message"), "message", 500)
+    title = clean_text(payload.get("title", payload.get("store", "Website")), "website title", 100, "Website")
+    request_type = clean_text(payload.get("type", "contact_request"), "request type", 60, "contact_request")
+    selected_item = clean_text(payload.get("item"), "selected item", 150)
+    if not customer_name and not customer_contact and not items:
+        raise HTTPException(status_code=400, detail="Please include your name or contact details.")
+
+    normalized_items = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=400, detail="Each item must be an object.")
+        name = clean_text(item.get("name", "Item"), "item name", 100, "Item")
+        price = clean_text(item.get("price", "Price on request"), "item price", 50, "Price on request")
+        quantity = item.get("quantity", 1)
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or not 1 <= quantity <= 99:
+            raise HTTPException(status_code=400, detail="Item quantity must be a whole number from 1 to 99.")
+        normalized_items.append((name or "Item", quantity, price or "Price on request"))
 
     if not TELEGRAM_OWNER_IDS or tg_app_global is None:
         raise HTTPException(status_code=503, detail="Website request delivery is not configured.")
 
     now = time.time()
     client_ip = request.client.host if request.client else "unknown"
-    # Periodically prune inactive clients so this in-memory limiter stays bounded.
-    if len(SITE_REQUEST_RATE_LIMIT) > 1000:
-        SITE_REQUEST_RATE_LIMIT.clear()
-    recent = [stamp for stamp in SITE_REQUEST_RATE_LIMIT.get(client_ip, []) if now - stamp < 600]
+    # Expire old entries without clearing active limits for every other client.
+    for ip, stamps in list(SITE_REQUEST_RATE_LIMIT.items()):
+        active = [stamp for stamp in stamps if now - stamp < 600]
+        if active:
+            SITE_REQUEST_RATE_LIMIT[ip] = active
+        else:
+            SITE_REQUEST_RATE_LIMIT.pop(ip, None)
+    if client_ip not in SITE_REQUEST_RATE_LIMIT and len(SITE_REQUEST_RATE_LIMIT) >= 5000:
+        raise HTTPException(status_code=503, detail="Request service is temporarily busy.")
+    recent = SITE_REQUEST_RATE_LIMIT.get(client_ip, [])
     if len(recent) >= 5:
         raise HTTPException(status_code=429, detail="Too many requests. Please try again later.")
-    recent.append(now)
-    SITE_REQUEST_RATE_LIMIT[client_ip] = recent
+    SITE_REQUEST_RATE_LIMIT[client_ip] = recent + [now]
 
-    customer = payload.get("customer") if isinstance(payload.get("customer"), dict) else {}
-    if not any(str(customer.get(key, "")).strip() for key in ("name", "contact")) and not payload.get("items"):
-        raise HTTPException(status_code=400, detail="Please include your name or contact details.")
-    request_type = str(payload.get("type", "contact_request")).replace("_", " ").title()[:60]
-    title = str(payload.get("title", payload.get("store", "Website")))[:100]
     lines = [
         "📩 NEW WEBSITE REQUEST",
         f"Website: {title}",
-        f"Request: {request_type}",
+        f"Request: {request_type.replace('_', ' ').title()}",
         "Source: External browser",
-        f"Name: {str(customer.get('name', 'Not provided'))[:100]}",
-        f"Contact: {str(customer.get('contact', 'Not provided'))[:120]}",
-        f"Preferred date/details: {str(customer.get('when', 'Not provided'))[:120]}",
-        f"Message: {str(customer.get('message', ''))[:500]}",
+        f"Name: {customer_name or 'Not provided'}",
+        f"Contact: {customer_contact or 'Not provided'}",
+        f"Preferred date/details: {customer_when or 'Not provided'}",
+        f"Message: {customer_message}",
     ]
-    if payload.get("item"):
-        lines.append(f"Selected: {str(payload.get('item'))[:150]}")
-    order_items = payload.get("items", [])
-    if isinstance(order_items, list):
+    if selected_item:
+        lines.append(f"Selected: {selected_item}")
+    if normalized_items:
         lines.append("Items:")
-        for item in order_items[:30]:
-            if isinstance(item, dict):
-                try:
-                    quantity = max(1, min(int(item.get("quantity", 1)), 99))
-                except (TypeError, ValueError):
-                    quantity = 1
-                lines.append(f"• {quantity} × {str(item.get('name', 'Item'))[:100]} — {str(item.get('price', 'Price on request'))[:50]}")
+        for name, quantity, price in normalized_items:
+            lines.append(f"• {quantity} × {name} — {price}")
 
     sent = False
     for owner_id in TELEGRAM_OWNER_IDS:
