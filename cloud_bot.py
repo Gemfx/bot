@@ -854,12 +854,7 @@ async def crypto_coin_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     elif action == "cc:done":
         context.user_data["build_data"]["items"] = [catalogue[i] for i in sorted(selected)]
         await query.edit_message_text(f"✅ Selected {len(selected):,} supported crypto assets.")
-        keyboard = [["🟢 Emerald Green", "🔵 Cyber Blue"], ["🟣 Neon Purple", "🟡 Gold Luxury"]]
-        await query.message.reply_text(
-            "🎨 **Step 5 of 5: Pick a Color Theme**\n\nChoose the accent style for your Mini-App:",
-            reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
-            parse_mode="Markdown"
-        )
+        await query.message.reply_text("🎨 Choose a colour or enter your own HEX colour:", reply_markup=theme_keyboard())
         context.user_data.pop("coin_catalogue", None)
         context.user_data.pop("coin_selected", None)
         context.user_data.pop("coin_page", None)
@@ -880,69 +875,39 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
             additions.append({"id": symbol.lower(), "name": name, "symbol": symbol.upper()})
         context.user_data.setdefault("build_data", {}).setdefault("items", []).extend(additions)
         context.user_data["awaiting_custom_coin"] = False
-        keyboard = [["🟢 Emerald Green", "🔵 Cyber Blue"], ["🟣 Neon Purple", "🟡 Gold Luxury"]]
-        await update.message.reply_text(
-            "✅ Custom assets added. Choose a colour theme to finish:",
-            reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True)
-        )
+        await update.message.reply_text("🎨 Choose a colour or enter your own HEX colour:", reply_markup=theme_keyboard())
         return STEP_THEME
-    if chosen == "✍️ Add my own":
-        context.user_data["awaiting_custom_item"] = True
-        await update.message.reply_text("Type your own item or entry. You can add more than one, separated by commas:", reply_markup=ReplyKeyboardRemove())
-        return STEP_ITEMS
     if context.user_data.get("awaiting_custom_item"):
         values = [value.strip() for value in chosen.split(",") if value.strip()]
         context.user_data.setdefault("item_selected", []).extend(values)
         context.user_data["awaiting_custom_item"] = False
-        await update.message.reply_text("Added your custom entries. Choose more suggestions or finish:", reply_markup=item_selection_keyboard(context))
-        return STEP_ITEMS
-    if chosen == "✅ Done selecting":
-        selected = context.user_data.get("item_selected", [])
-        if not selected:
-            await update.message.reply_text("Please select at least one suggestion or add your own before continuing.")
-            return STEP_ITEMS
-        # Keep the approved storefront's original comma-separated product format.
-        context.user_data["build_data"]["items"] = ", ".join(selected) if context.user_data.get("build_data", {}).get("type") == "store" else selected
-        keyboard = [["🟢 Emerald Green", "🔵 Cyber Blue"], ["🟣 Neon Purple", "🟡 Gold Luxury"]]
-        await update.message.reply_text(
-            "🎨 **Step 5 of 5: Pick a Color Theme**\n\nChoose the accent style for your Mini-App:",
-            reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
-            parse_mode="Markdown"
-        )
-        return STEP_THEME
-    options = context.user_data.get("item_option_values", [])
-    if chosen in options:
-        selected = context.user_data.setdefault("item_selected", [])
-        if chosen in selected:
-            selected.remove(chosen)
-            status = "Removed"
-        else:
-            selected.append(chosen)
-            status = "Added"
-        await update.message.reply_text(
-            f"{status}: {chosen}\nSelected so far: " + (", ".join(selected) if selected else "None"),
-            reply_markup=item_selection_keyboard(context)
-        )
+        await update.message.reply_text("Added your entries. Use the selection buttons to add more, then press Done.", reply_markup=item_selection_keyboard(context))
         return STEP_ITEMS
     values = [value.strip() for value in chosen.split(",") if value.strip()]
     context.user_data.setdefault("item_selected", []).extend(values)
-    await update.message.reply_text("Added your entries. Choose more suggestions or finish:", reply_markup=item_selection_keyboard(context))
+    await update.message.reply_text("Added your custom entries. Use the selection buttons to add more, then press Done.", reply_markup=item_selection_keyboard(context))
     return STEP_ITEMS
 
 
 async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text.lower()
-    if "blue" in text:
-        theme = "blue"
-    elif "purple" in text:
-        theme = "purple"
-    elif "gold" in text or "yellow" in text:
-        theme = "gold"
+    chosen = update.message.text.strip()
+    if chosen == "🌈 Choose my own HEX colour":
+        context.user_data["awaiting_custom_hex"] = True
+        await update.message.reply_text("Enter a HEX colour such as #FF6B6B or #123ABC:", reply_markup=ReplyKeyboardRemove())
+        return STEP_THEME
+    if context.user_data.get("awaiting_custom_hex"):
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", chosen):
+            await update.message.reply_text("That HEX colour is invalid. Enter six digits after #, for example #FF6B6B.")
+            return STEP_THEME
+        build_data = context.user_data.get("build_data", {})
+        build_data["theme_hex"] = chosen
+        build_data["theme"] = "custom"
+        context.user_data["awaiting_custom_hex"] = False
     else:
-        theme = "emerald"
-
-    build_data = context.user_data.get("build_data", {})
-    build_data["theme"] = theme
+        theme = next((key for key, value in THEME_PALETTES.items() if value["label"].lower() in chosen.lower()), "emerald")
+        build_data = context.user_data.get("build_data", {})
+        build_data["theme"] = theme
+        build_data.pop("theme_hex", None)
 
     status_msg = await update.message.reply_text(
         "⚡ Building and deploying your custom Mini-App...",
