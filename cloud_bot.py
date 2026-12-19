@@ -279,276 +279,154 @@ async def get_mining_status():
 
 
 def render_storefront(data: dict) -> str:
-    """Responsive storefront with a cart and Telegram order submission."""
-    from html import escape
-    import json
-
-    title_raw = str(data.get("title") or "My Store")
-    desc_raw = str(data.get("desc") or "Discover our collection.")
-    title = escape(title_raw)
-    desc = escape(desc_raw)
-    theme = data.get("theme", "emerald")
-    accent = "#" + {"emerald": "10b981", "blue": "0ea5e9", "purple": "a855f7", "gold": "f59e0b"}.get(theme, "10b981")
-    products = []
-    for raw in str(data.get("items", "")).split(","):
-        raw = raw.strip()
-        if not raw:
-            continue
-        if "-" in raw:
-            name, price = [part.strip() for part in raw.split("-", 1)]
-        elif ":" in raw:
-            name, price = [part.strip() for part in raw.split(":", 1)]
-        else:
-            name, price = raw, "Contact for price"
-        products.append({"name": name, "price": price})
-    if not products:
-        products = [{"name": "Featured Product", "price": "Contact for price"}]
-    product_json = json.dumps(products, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-    title_json = json.dumps(title_raw, ensure_ascii=False).replace("<", "\\u003c")
-    page = r"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#171717"><title>__STORE_TITLE__</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
-<style>
-:root{--accent:__STORE_ACCENT__;--ink:#171717;--muted:#777;--paper:#f7f6f2;--line:#e9e7e1}
-*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font-family:Arial,sans-serif}
-button{font:inherit;cursor:pointer}.announcement{background:#171717;color:white;text-align:center;padding:10px;font-size:11px;letter-spacing:1.5px;text-transform:uppercase}
-header{background:white;border-bottom:1px solid var(--line)}.nav{max-width:1160px;margin:auto;padding:22px 24px;display:flex;align-items:center;justify-content:space-between}
-.brand{font: bold 26px Georgia,serif}.navlinks{display:flex;gap:25px;font-size:12px;text-transform:uppercase;letter-spacing:1px;color:#555}
-.cart-button{border:1px solid #ddd;background:white;border-radius:30px;padding:10px 16px;font-size:12px;font-weight:bold}
-.hero{max-width:1160px;margin:auto;padding:70px 24px 60px;display:grid;grid-template-columns:1.1fr .9fr;align-items:center;gap:40px}
-.eyebrow{font-size:11px;letter-spacing:2px;text-transform:uppercase;color:var(--accent);font-weight:bold}
-h1{font:clamp(42px,6vw,76px)/1.02 Georgia,serif;letter-spacing:-2px;margin:16px 0}.hero p{max-width:480px;color:#666;line-height:1.8;font-size:15px}
-.hero-art{min-height:300px;border-radius:4px;background:radial-gradient(circle at 70% 30%,#fff,#e9e4d9 45%,#c9c1b2);display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
-.hero-art:before{content:"";position:absolute;border:1px solid #ffffff99;border-radius:50%;width:260px;height:260px}.hero-mark{font:34px Georgia,serif;letter-spacing:4px;color:#4a463e;z-index:1;text-align:center;padding:20px}
-.section{max-width:1160px;margin:auto;padding:20px 24px 75px}.section-head{margin-bottom:25px}.section h2{font:38px Georgia,serif;margin:0}.section-sub{color:var(--muted);font-size:13px;margin-top:8px}
-.products{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}.product{background:white;border:1px solid var(--line);padding:12px;transition:.2s}.product:hover{transform:translateY(-4px);box-shadow:0 15px 35px #0000000d}
-.product-art{height:210px;background:linear-gradient(145deg,#eeece6,#d9d4ca);display:flex;align-items:center;justify-content:center;color:#8a8378;font:italic 24px Georgia,serif}
-.product-info{padding:15px 4px 5px}.product-name{font:21px Georgia,serif;margin:0 0 12px}.product-bottom{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.price{font-size:13px;font-weight:bold}.add{border:0;background:var(--ink);color:white;padding:11px 14px;font-size:11px;text-transform:uppercase;letter-spacing:1px;font-weight:bold}.add:hover{background:var(--accent)}
-.footer{background:#171717;color:white;padding:35px 24px;text-align:center}.footer strong{font:25px Georgia,serif}.footer p{font-size:12px;color:#aaa;line-height:1.7}
-.overlay{display:none;position:fixed;inset:0;background:#0008;z-index:5}.overlay.open{display:block}.drawer{position:fixed;right:0;top:0;height:100%;width:min(440px,100%);background:white;z-index:6;padding:25px;transform:translateX(105%);transition:transform .25s;overflow:auto}.drawer.open{transform:translateX(0)}
-.drawer-head{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:18px}.drawer h3{font:28px Georgia,serif;margin:0}.close{border:0;background:none;font-size:25px}
-.cart-line{display:grid;grid-template-columns:1fr auto;gap:10px;padding:18px 0;border-bottom:1px solid var(--line)}.cart-line small{display:block;color:var(--muted);margin-top:5px}
-.qty{display:flex;align-items:center;gap:10px;margin-top:10px}.qty button{border:1px solid #ddd;background:white;width:27px;height:27px}
-.total{display:flex;justify-content:space-between;font-weight:bold;padding:20px 0}.checkout{width:100%;border:0;background:var(--accent);color:white;padding:15px;font-weight:bold;text-transform:uppercase;letter-spacing:1px}
-.empty{color:var(--muted);text-align:center;padding:45px 10px;font-size:14px}.checkout-note{color:#777;font-size:11px;line-height:1.6;margin-top:12px}
-@media(max-width:720px){.nav{padding:17px}.navlinks{display:none}.hero{grid-template-columns:1fr;padding:50px 20px 35px;gap:25px}.hero-art{min-height:190px}.section{padding:15px 20px 55px}.products{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.product-art{height:155px}.product-name{font-size:18px}.product-bottom{align-items:flex-start;flex-direction:column}.add{width:100%}.section h2{font-size:31px}}
-@media(max-width:390px){.products{grid-template-columns:1fr}.product-art{height:200px}}
-</style></head><body>
-<div class="announcement">A little something special, just for you</div>
-<header><nav class="nav"><div class="brand">__STORE_TITLE__</div><div class="navlinks"><span>Home</span><span>Collection</span><span>About</span></div><button class="cart-button" onclick="openCart()">Bag <span id="cart-count">0</span></button></nav></header>
-<main><section class="hero"><div><div class="eyebrow">Welcome to our store</div><h1>Find your<br>next favourite.</h1><p>__STORE_DESC__</p></div><div class="hero-art"><div class="hero-mark">__STORE_TITLE__</div></div></section>
-<section class="section"><div class="section-head"><h2>Our Collection</h2><div class="section-sub">Thoughtfully selected. Made to be yours.</div></div><div class="products" id="products"></div></section></main>
-<footer class="footer"><strong>__STORE_TITLE__</strong><p>__STORE_DESC__<br>Thank you for shopping with us.</p></footer>
-<div class="overlay" id="overlay" onclick="closeCart()"></div><aside class="drawer" id="drawer"><div class="drawer-head"><h3>Your Bag</h3><button class="close" onclick="closeCart()">×</button></div><div id="cart-items"></div><div class="total"><span>Subtotal</span><span id="subtotal">—</span></div><button class="checkout" onclick="checkout()">Send order</button><p class="checkout-note">Your order request will be sent to the store owner through Telegram. Payment arrangements can be confirmed after the order is received.</p></aside>
-<script>
-const products = __STORE_PRODUCTS__;
-const storeTitle = __STORE_TITLE_JSON__;
-const cart = [];
-function esc(v){return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function renderProducts(){document.getElementById('products').innerHTML=products.map((p,i)=>'<article class="product"><div class="product-art">✦</div><div class="product-info"><h3 class="product-name">'+esc(p.name)+'</h3><div class="product-bottom"><span class="price">'+esc(p.price)+'</span><button class="add" onclick="addToCart('+i+')">Add to bag</button></div></div></article>').join('');}
-function addToCart(i){const x=cart.find(v=>v.index===i);if(x)x.qty++;else cart.push({index:i,qty:1});renderCart();openCart();}
-function changeQty(i,d){const x=cart.find(v=>v.index===i);if(!x)return;x.qty+=d;if(x.qty<1)cart.splice(cart.indexOf(x),1);renderCart();}
-function renderCart(){document.getElementById('cart-count').textContent=cart.reduce((n,x)=>n+x.qty,0);const area=document.getElementById('cart-items');if(!cart.length){area.innerHTML='<div class="empty">Your bag is waiting for something lovely.</div>';document.getElementById('subtotal').textContent='—';return;}area.innerHTML=cart.map(x=>'<div class="cart-line"><div><strong>'+esc(products[x.index].name)+'</strong><small>'+esc(products[x.index].price)+'</small><div class="qty"><button onclick="changeQty('+x.index+',-1)">−</button><span>'+x.qty+'</span><button onclick="changeQty('+x.index+',1)">+</button></div></div><strong>'+x.qty+' ×</strong></div>').join('');document.getElementById('subtotal').textContent='Calculated at confirmation';}
-function openCart(){document.getElementById('drawer').classList.add('open');document.getElementById('overlay').classList.add('open');}
-function closeCart(){document.getElementById('drawer').classList.remove('open');document.getElementById('overlay').classList.remove('open');}
-function checkout(){if(!cart.length){alert('Your bag is empty. Add a product first.');return;}const order={type:'store_order',store:storeTitle,items:cart.map(x=>({name:products[x.index].name,price:products[x.index].price,quantity:x.qty})),created_at:new Date().toISOString()};const tg=window.Telegram&&window.Telegram.WebApp;if(tg&&tg.initData){tg.sendData(JSON.stringify(order));}else{const summary=storeTitle+' order\n'+order.items.map(x=>x.quantity+' x '+x.name+' - '+x.price).join('\n');if(navigator.clipboard){navigator.clipboard.writeText(summary).then(()=>alert('Order summary copied. Open this store in Telegram to submit it.'),()=>alert(summary));}else alert(summary+'\n\nOpen this store in Telegram to submit it.');}}
-renderProducts();renderCart();const tg=window.Telegram&&window.Telegram.WebApp;if(tg){tg.ready();tg.expand();}
-</script></body></html>"""
-    return (page.replace("__STORE_TITLE__", title)
-                .replace("__STORE_DESC__", desc)
-                .replace("__STORE_ACCENT__", accent)
-                .replace("__STORE_PRODUCTS__", product_json)
-                .replace("__STORE_TITLE_JSON__", title_json))
-
+    return render_interactive_webapp(data)
 
 
 def render_interactive_webapp(data: dict) -> str:
-    if data.get("type", "store") == "store":
-        return render_storefront(data)
-    app_type = data.get("type", "store")
-    title = data.get("title", "My Mini-App")
-    desc = data.get("desc", "Welcome to our Telegram Mini-App")
-    raw_items = data.get("items", "")
-    theme_key = data.get("theme", "emerald")
+    """Render a polished, responsive Mini-App with working Telegram actions."""
+    import html as html_lib
 
-    palette = THEME_PALETTES.get(theme_key, THEME_PALETTES["emerald"])
-    c = palette["accent"]
-    rgb = palette["hex"]
-    parsed_items = raw_items if isinstance(raw_items, list) else [x.strip() for x in raw_items.split(",") if x.strip()]
-    crypto_script = ""
-    app_copy = {
-        "crypto": {"eyebrow": "DIGITAL ASSET EXPERIENCE", "headline": "Explore your crypto vault.", "section": "Your Vault & Pools", "status": "VAULT ACTIVE"},
-        "booking": {"eyebrow": "SIMPLE ONLINE SCHEDULING", "headline": "Make time for what matters.", "section": "Available Services", "status": "BOOKINGS OPEN"},
-        "portfolio": {"eyebrow": "PERSONAL BRAND & WORK", "headline": "Ideas, work, and impact.", "section": "What I Offer", "status": "AVAILABLE"},
+    app_type = str(data.get("type", "store"))
+    title = str(data.get("title", "My Website"))[:100]
+    desc = str(data.get("desc", "A better experience starts here."))[:500]
+    raw_items = data.get("items", [])
+    if isinstance(raw_items, str):
+        raw_items = [x.strip() for x in raw_items.split(",") if x.strip()]
+    if not isinstance(raw_items, list):
+        raw_items = []
+    theme = data.get("theme", "emerald")
+    palette = THEME_PALETTES.get(theme, THEME_PALETTES["emerald"])
+    accent = str(data.get("theme_hex") or palette["hex"])
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", accent):
+        accent = palette["hex"]
+
+    labels = {
+        "store": ("CURATED COLLECTION", "Find something you'll love.", "Shop the collection", "Explore pieces selected with care."),
+        "booking": ("BOOK WITH CONFIDENCE", "Make time for what matters.", "Our services", "Choose a service and send a booking request."),
+        "crypto": ("DIGITAL ASSET HUB", "Your crypto journey, made clearer.", "Explore digital assets", "Explore assets and useful market resources."),
+        "portfolio": ("SELECTED WORK & EXPERTISE", "Ideas brought to life.", "What I do", "Discover the work, skills and experience behind the brand."),
+        "agency": ("CREATIVE BUSINESS STUDIO", "Good ideas deserve great execution.", "Our services", "Explore our services and tell us what you need."),
+        "restaurant": ("FRESH FROM OUR KITCHEN", "Good food. Great moments.", "Our menu", "Explore the menu and send us your order enquiry."),
+        "real_estate": ("PROPERTY COLLECTION", "Find a place to call yours.", "Featured properties", "Explore available properties and request a viewing."),
+        "education": ("LEARN SOMETHING NEW", "Build skills for what comes next.", "Courses & programmes", "Explore learning options and request enrolment details."),
+        "events": ("EXPERIENCES WORTH SHARING", "Be part of something memorable.", "Upcoming experiences", "Explore events and request your place."),
+        "saas": ("TOOLS FOR BETTER WORK", "Work smarter. Move forward.", "Platform features", "Explore the platform and request early access."),
+        "fitness": ("YOUR WELLNESS JOURNEY", "Small steps. Stronger you.", "Plans & services", "Choose a plan or service and request a consultation."),
+        "blog": ("STORIES, IDEAS & INSIGHTS", "A fresh perspective starts here.", "Latest topics", "Explore the topics and stories we care about."),
+        "custom": ("MADE AROUND YOUR IDEA", "A digital experience built for you.", "Explore", str(data.get("custom_type", "Your idea"))[:120]),
     }
-    copy = app_copy.get(app_type, {"eyebrow": "WELCOME", "headline": title, "section": "Explore", "status": "LIVE"})
-
-    if app_type == "store":
-        cards = []
-        if not parsed_items:
-            parsed_items = ["Featured Item 1 - $50", "Featured Item 2 - $75"]
-        for item in parsed_items:
-            if "-" in item:
-                name, price = [p.strip() for p in item.split("-", 1)]
-            elif ":" in item:
-                name, price = [p.strip() for p in item.split(":", 1)]
+    eyebrow, headline, section_title, section_subtitle = labels.get(app_type, labels["custom"])
+    safe_title = html_lib.escape(title)
+    safe_desc = html_lib.escape(desc)
+    safe_eyebrow = html_lib.escape(eyebrow)
+    safe_headline = html_lib.escape(headline)
+    safe_section = html_lib.escape(section_title)
+    safe_subtitle = html_lib.escape(section_subtitle)
+    items = []
+    for item in raw_items[:60]:
+        if isinstance(item, dict):
+            name = str(item.get("name", item.get("symbol", "Item")))[:100]
+            price = str(item.get("price", "Explore"))[:50]
+            symbol = str(item.get("symbol", ""))[:20]
+            asset_id = str(item.get("id", ""))[:100]
+        else:
+            raw = str(item)[:180]
+            if " - " in raw:
+                name, price = [part.strip() for part in raw.split(" - ", 1)]
+            elif ":" in raw:
+                name, price = [part.strip() for part in raw.split(":", 1)]
             else:
-                name, price = item, "$25.00"
-            cards.append(f"""
-            <div class="bg-gray-900 border border-{c}-500/30 rounded-xl p-3 text-left flex flex-col justify-between">
-                <div>
-                    <div class="text-xs text-white font-bold">{name}</div>
-                    <div class="text-{c}-400 text-xs font-semibold mt-1">{price}</div>
-                </div>
-                <button onclick="orderItem('{name}', '{price}')" class="mt-3 w-full py-1.5 bg-{c}-500 hover:bg-{c}-400 text-gray-950 font-bold rounded-lg text-xs transition">
-                    Order Now
-                </button>
-            </div>""")
-        body_section = f'<div class="grid grid-cols-2 gap-3">{"".join(cards)}</div>'
-
-    elif app_type == "crypto":
-        if not parsed_items:
-            parsed_items = [
-                {"id": "bitcoin", "name": "Bitcoin", "symbol": "BTC"},
-                {"id": "ethereum", "name": "Ethereum", "symbol": "ETH"},
-                {"id": "solana", "name": "Solana", "symbol": "SOL"},
-            ]
-        coin_records = []
-        for coin in parsed_items:
-            if isinstance(coin, dict):
-                coin_records.append({
-                    "id": str(coin.get("id", "")),
-                    "name": str(coin.get("name", coin.get("symbol", "Unknown"))),
-                    "symbol": str(coin.get("symbol", "")).upper(),
-                })
-            else:
-                symbol = str(coin).strip()
-                coin_records.append({"id": symbol.lower(), "name": symbol.upper(), "symbol": symbol.upper()})
-        crypto_data = json.dumps(coin_records, ensure_ascii=False).replace("<", "\\u003c")
-        body_section = f"""
-        <div class="space-y-3">
-            <input id="coin-search" type="search" placeholder="Search supported coins..." class="w-full rounded-xl bg-gray-900 border border-{c}-500/30 px-4 py-3 text-sm text-white outline-none">
-            <div class="flex justify-between text-[11px] text-gray-400"><span id="coin-count"></span><span>CoinGecko catalogue</span></div>
-            <div id="crypto-list" class="space-y-2"></div>
-            <div class="flex items-center justify-between gap-3">
-                <button id="coin-prev" class="rounded-lg bg-gray-800 px-4 py-2 text-xs text-white">Previous</button>
-                <span id="coin-page" class="text-xs text-gray-400"></span>
-                <button id="coin-next" class="rounded-lg bg-gray-800 px-4 py-2 text-xs text-white">Next</button>
-            </div>
-        </div>"""
-        crypto_script = """
-        const allCoins = __COIN_DATA__;
-        const coinSearch = document.getElementById('coin-search');
-        const coinList = document.getElementById('crypto-list');
-        const pageSize = 25;
-        let page = 0;
-        let filtered = allCoins;
-        function renderCoins() {
-            const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
-            page = Math.min(page, pages - 1);
-            coinList.innerHTML = '';
-            filtered.slice(page * pageSize, (page + 1) * pageSize).forEach(coin => {
-                const card = document.createElement('div');
-                card.className = 'bg-gray-900 border border-__ACCENT__-500/30 rounded-xl p-3.5 flex items-center justify-between gap-3';
-                const info = document.createElement('div');
-                info.className = 'min-w-0 text-left';
-                const name = document.createElement('div');
-                name.className = 'text-sm font-bold text-white truncate';
-                name.textContent = coin.name;
-                const symbol = document.createElement('div');
-                symbol.className = 'text-[11px] text-gray-400 uppercase';
-                symbol.textContent = coin.symbol + ' · ' + coin.id;
-                info.append(name, symbol);
-                const button = document.createElement('button');
-                button.className = 'shrink-0 rounded-lg bg-__ACCENT__-500 px-3 py-2 text-[11px] font-bold text-gray-950';
-                button.textContent = 'View asset';
-                button.onclick = () => alert(coin.name + ' (' + coin.symbol + ')');
-                card.append(info, button);
-                coinList.append(card);
-            });
-            document.getElementById('coin-count').textContent = filtered.length.toLocaleString() + ' supported assets';
-            document.getElementById('coin-page').textContent = 'Page ' + (page + 1) + ' of ' + pages;
-            document.getElementById('coin-prev').disabled = page === 0;
-            document.getElementById('coin-next').disabled = page >= pages - 1;
+                name, price = raw, ("View details" if app_type != "store" else "Price on request")
+            symbol, asset_id = "", ""
+        items.append({"name": name[:100], "price": price[:50], "symbol": symbol, "id": asset_id})
+    if not items:
+        fallback = {
+            "store": ["Featured collection", "Everyday essentials", "New arrivals"],
+            "booking": ["Consultation", "Standard service", "Premium service"],
+            "crypto": [{"name":"Bitcoin","symbol":"BTC","id":"bitcoin"},{"name":"Ethereum","symbol":"ETH","id":"ethereum"}],
         }
-        coinSearch.addEventListener('input', () => {
-            filtered = allCoins.filter(coin => (coin.name + ' ' + coin.symbol + ' ' + coin.id).toLowerCase().includes(coinSearch.value.toLowerCase()));
-            page = 0;
-            renderCoins();
-        });
-        document.getElementById('coin-prev').onclick = () => { page = Math.max(0, page - 1); renderCoins(); };
-        document.getElementById('coin-next').onclick = () => { page += 1; renderCoins(); };
-        renderCoins();
-        """.replace("__COIN_DATA__", crypto_data).replace("__ACCENT__", c)
-    elif app_type == "booking":
-        if not parsed_items:
-            parsed_items = ["Standard Session - $30", "VIP Consultation - $80"]
-        rows = []
-        for srv in parsed_items:
-            if "-" in srv:
-                name, price = [p.strip() for p in srv.split("-", 1)]
-            else:
-                name, price = srv, "Book Slot"
-            rows.append(f"""
-            <div class="bg-gray-900 border border-{c}-500/30 rounded-xl p-3.5 flex justify-between items-center">
-                <div class="text-left">
-                    <div class="text-xs font-bold text-white">{name}</div>
-                    <div class="text-[11px] text-{c}-400">{price}</div>
-                </div>
-                <button onclick="orderItem('{name}', '{price}')" class="px-3 py-1.5 bg-{c}-500 text-gray-950 font-bold rounded-lg text-xs">
-                    Book
-                </button>
-            </div>""")
-        body_section = f'<div class="space-y-2.5">{"".join(rows)}</div>'
+        items = [{"name": str(x.get("name")), "price": "Explore", "symbol": str(x.get("symbol","")), "id": str(x.get("id",""))} if isinstance(x,dict) else {"name":x,"price":"Price on request","symbol":"","id":""} for x in fallback.get(app_type, ["Featured service", "Personal consultation", "Get in touch"])]
+    config = json.dumps({"type": app_type, "title": title, "items": items}, ensure_ascii=False).replace("<", "\\u003c").replace("</", "<\\/")
+    cta = {"store":"Add to bag","booking":"Book now","restaurant":"Order enquiry","real_estate":"Request viewing","education":"Enquire now","events":"Reserve interest","fitness":"Choose plan","crypto":"View asset","portfolio":"Learn more","blog":"Read more","saas":"Explore feature","agency":"Request service"}.get(app_type,"Learn more")
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="{accent}"><title>{safe_title}</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{{--accent:{accent};--ink:#17201d;--muted:#69736e;--paper:#f6f7f4;--surface:#fff;--line:#e6eae6}}
+*{{box-sizing:border-box}}html{{scroll-behavior:smooth}}body{{margin:0;background:var(--paper);color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}}
+button,a{{font:inherit}}a{{color:inherit;text-decoration:none}}button{{cursor:pointer}}
+.announcement{{background:#17201d;color:#fff;text-align:center;padding:10px 16px;font-size:11px;letter-spacing:1.6px;text-transform:uppercase}}
+header{{background:#ffffffed;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:4;backdrop-filter:blur(14px)}}
+.nav{{max-width:1160px;margin:auto;padding:17px 24px;display:flex;align-items:center;justify-content:space-between;gap:20px}}
+.brand{{font-size:20px;font-weight:850;letter-spacing:-.7px}}.brand-mark{{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--accent);margin-right:9px}}
+.navlinks{{display:flex;gap:25px;font-size:12px;font-weight:700;color:#59635e}}.navlinks a:hover{{color:var(--accent)}}
+.nav-cta,.primary{{border:0;background:var(--accent);color:#fff;padding:12px 18px;border-radius:999px;font-weight:800;font-size:12px;box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 22%,transparent)}}
+.hero{{max-width:1160px;margin:auto;padding:76px 24px 58px;display:grid;grid-template-columns:1.05fr .95fr;gap:42px;align-items:center}}
+.eyebrow{{color:var(--accent);font-size:11px;letter-spacing:2px;font-weight:900;text-transform:uppercase}}
+h1{{font-size:clamp(42px,6.4vw,76px);line-height:1.02;letter-spacing:-3px;margin:17px 0 20px;max-width:700px}}
+.hero-copy{{color:var(--muted);font-size:16px;line-height:1.85;max-width:510px}}
+.hero-actions{{display:flex;gap:12px;flex-wrap:wrap;margin-top:28px}}.secondary{{display:inline-flex;align-items:center;justify-content:center;border:1px solid #dce2dc;padding:12px 18px;border-radius:999px;font-size:12px;font-weight:800;background:white}}
+.hero-art{{min-height:360px;border-radius:28px;position:relative;overflow:hidden;background:radial-gradient(circle at 72% 25%,#fff 0,transparent 30%),linear-gradient(140deg,color-mix(in srgb,var(--accent) 18%,#fff),#dfe7e0 54%,#cbd6cd);box-shadow:0 24px 60px #17201d12}}
+.hero-art:before,.hero-art:after{{content:"";position:absolute;border:1px solid #ffffffb0;border-radius:50%;width:300px;height:300px;right:-35px;top:35px}}
+.hero-art:after{{width:210px;height:210px;right:55px;top:80px}}
+.hero-art-label{{position:absolute;left:30px;bottom:28px;z-index:1;font-size:clamp(23px,3vw,38px);font-weight:900;letter-spacing:-1.5px;max-width:75%;color:#26342d}}
+.trust{{max-width:1160px;margin:0 auto;padding:0 24px 38px;display:grid;grid-template-columns:repeat(3,1fr);gap:12px}}
+.trust div{{background:#fff;border:1px solid var(--line);border-radius:15px;padding:17px;font-size:12px;font-weight:800}}.trust span{{display:block;color:var(--muted);font-weight:500;margin-top:5px;line-height:1.5}}
+.section{{max-width:1160px;margin:auto;padding:36px 24px 82px}}.section-head{{display:flex;align-items:end;justify-content:space-between;gap:18px;margin-bottom:26px}}
+h2{{font-size:clamp(28px,4vw,40px);letter-spacing:-1.5px;margin:0}}.section-sub{{color:var(--muted);font-size:13px;margin-top:8px;line-height:1.6}}
+.grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}}
+.card{{background:var(--surface);border:1px solid var(--line);border-radius:20px;overflow:hidden;box-shadow:0 8px 26px #17201d08;display:flex;flex-direction:column;transition:transform .2s,box-shadow .2s}}
+.card:hover{{transform:translateY(-4px);box-shadow:0 18px 40px #17201d12}}
+.card-art{{height:155px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 20%,white),#e9eee9);display:flex;align-items:center;justify-content:center;color:var(--accent);font-size:40px;font-weight:900}}
+.card-body{{padding:19px;display:flex;flex-direction:column;flex:1}}.card h3{{font-size:17px;letter-spacing:-.4px;margin:0 0 8px}}.card p{{font-size:12px;color:var(--muted);line-height:1.65;margin:0 0 18px;flex:1}}
+.card-foot{{display:flex;align-items:center;justify-content:space-between;gap:12px}}.price{{font-size:12px;font-weight:850}}.item-btn{{border:0;background:#17201d;color:#fff;padding:10px 14px;border-radius:999px;font-size:11px;font-weight:850}}
+.about{{max-width:1160px;margin:0 auto 70px;padding:0 24px}}.about-inner{{background:#17201d;color:#fff;border-radius:24px;padding:32px;display:grid;grid-template-columns:1fr auto;gap:25px;align-items:center}}
+.about p{{color:#c3cec6;line-height:1.7;font-size:13px;max-width:700px}}.about .primary{{white-space:nowrap}}
+footer{{background:#121a16;color:white;padding:35px 24px}}.footer-inner{{max-width:1160px;margin:auto;display:flex;justify-content:space-between;gap:20px;align-items:center}}footer p{{color:#aeb9b1;font-size:12px;line-height:1.7;max-width:580px}}
+.overlay{{display:none;position:fixed;inset:0;background:#0008;z-index:8}}.overlay.open{{display:block}}.drawer{{position:fixed;right:0;top:0;height:100%;width:min(440px,100%);background:white;z-index:9;padding:25px;transform:translateX(105%);transition:transform .25s;overflow:auto}}.drawer.open{{transform:translateX(0)}}
+.drawer-head{{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:18px}}.drawer h3{{font-size:26px;margin:0}}.close{{border:0;background:none;font-size:26px}}
+.cart-line{{display:flex;justify-content:space-between;gap:10px;padding:16px 0;border-bottom:1px solid var(--line)}}.qty{{display:flex;align-items:center;gap:10px;margin-top:9px}}.qty button{{border:1px solid #ddd;background:white;width:28px;height:28px;border-radius:8px}}
+.total{{display:flex;justify-content:space-between;font-weight:900;padding:20px 0}}.checkout{{width:100%;border:0;background:var(--accent);color:white;padding:15px;border-radius:12px;font-weight:900}}
+.modal{{display:none;position:fixed;inset:0;background:#0009;z-index:12;align-items:center;justify-content:center;padding:18px}}.modal.open{{display:flex}}.modal-card{{background:#fff;border-radius:20px;padding:24px;width:min(460px,100%);max-height:90vh;overflow:auto}}.modal-card h3{{margin:0 0 8px;font-size:23px}}.modal-card p{{font-size:13px;color:var(--muted);line-height:1.6}}.field{{display:grid;gap:6px;margin:13px 0;font-size:12px;font-weight:800}}.field input,.field textarea,.field select{{width:100%;border:1px solid var(--line);border-radius:10px;padding:12px;font:inherit;font-weight:500}}.field textarea{{min-height:85px;resize:vertical}}
+.toast{{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:20;background:#17201d;color:white;padding:12px 18px;border-radius:999px;font-size:12px;max-width:90%;display:none}}.toast.show{{display:block}}
+@media(max-width:760px){{.nav{{padding:15px 18px}}.navlinks{{display:none}}.hero{{grid-template-columns:1fr;padding:48px 20px 35px;gap:25px}}.hero-art{{min-height:220px}}.trust{{padding:0 20px 20px;grid-template-columns:1fr}}.section{{padding:25px 20px 55px}}.grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}.card-art{{height:125px}}.card-body{{padding:14px}}.card-foot{{align-items:flex-start;flex-direction:column}}.item-btn{{width:100%}}.about{{padding:0 20px;margin-bottom:45px}}.about-inner{{grid-template-columns:1fr;padding:24px}}.footer-inner{{align-items:flex-start;flex-direction:column}}}}
+@media(max-width:420px){{.grid{{grid-template-columns:1fr}}h1{{letter-spacing:-2px}}.nav-cta{{padding:10px 13px}}}}
+</style></head><body>
+<div class="announcement">A considered experience, made around you</div>
+<header><nav class="nav"><a class="brand" href="#home"><span class="brand-mark"></span>{safe_title}</a><div class="navlinks"><a href="#home">Home</a><a href="#offerings">{safe_section}</a><a href="#about">About</a><a href="#contact">Contact</a></div><button class="nav-cta" id="navAction">{'View bag' if app_type == 'store' else 'Get started'}</button></nav></header>
+<main id="home"><section class="hero"><div><div class="eyebrow">{safe_eyebrow}</div><h1>{safe_headline}</h1><p class="hero-copy">{safe_desc}</p><div class="hero-actions"><a class="primary" href="#offerings">Explore now</a><a class="secondary" href="#about">Discover more</a></div></div><div class="hero-art"><div class="hero-art-label">{safe_title}<br><span style="font-size:12px;font-weight:600;letter-spacing:1px">THOUGHTFULLY MADE · READY FOR YOU</span></div></div></section>
+<section class="trust"><div>✦ Thoughtfully curated<span>Clear information and an easy experience.</span></div><div>◎ Made for people<span>Designed to work beautifully on mobile.</span></div><div>↗ Easy next steps<span>Send enquiries and requests directly.</span></div></section>
+<section class="section" id="offerings"><div class="section-head"><div><div class="eyebrow">DISCOVER</div><h2>{safe_section}</h2><p class="section-sub">{safe_subtitle}</p></div></div><div class="grid" id="items"></div></section>
+<section class="about" id="about"><div class="about-inner"><div><div class="eyebrow" style="color:var(--accent)">A LITTLE ABOUT US</div><h2>{safe_title}</h2><p>{safe_desc} This space is designed to make discovering what we offer simple, clear and enjoyable. Reach out whenever you're ready to take the next step.</p></div><button class="primary" id="contactBtn">Let's talk</button></div></section></main>
+<footer id="contact"><div class="footer-inner"><div><strong style="font-size:20px">{safe_title}</strong><p>{safe_desc}<br>Thank you for stopping by.</p></div><div style="font-size:11px;color:#b7c2ba">A better experience, one step at a time.</div></div></footer>
+<div class="overlay" id="overlay"></div><aside class="drawer" id="drawer"><div class="drawer-head"><h3>Your bag</h3><button class="close" id="closeCart">×</button></div><div id="cartItems"></div><div class="total"><span>Items</span><span id="cartCount">0</span></div><button class="checkout" id="checkout">Send order request</button><p class="section-sub">The store will receive your request in Telegram and can confirm payment and delivery details with you.</p></aside>
+<div class="modal" id="modal"><div class="modal-card"><div style="display:flex;justify-content:space-between;gap:12px"><h3 id="modalTitle">Send a request</h3><button class="close" id="modalClose">×</button></div><p id="modalIntro">Complete the details below.</p><form id="requestForm"><label class="field">Your name<input name="name" required maxlength="100" placeholder="Your name"></label><label class="field">Phone or email<input name="contact" required maxlength="120" placeholder="How can we reach you?"></label><label class="field">Preferred date / details<input name="when" maxlength="120" placeholder="Optional"></label><label class="field">Message<textarea name="message" maxlength="1000" placeholder="Tell us a little more"></textarea></label><button class="checkout" type="submit">Submit request</button></form></div></div><div class="toast" id="toast"></div>
+<script>
+const APP = __APP_CONFIG__;
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+const cart = [];
+const $ = id => document.getElementById(id);
+function toast(message) { $('toast').textContent=message; $('toast').classList.add('show'); setTimeout(()=>$('toast').classList.remove('show'),3000); }
+function sendRequest(payload) {
+  if (tg && tg.initData) { tg.sendData(JSON.stringify(payload)); return; }
+  const summary = [payload.type, payload.title, payload.item || '', payload.customer ? JSON.stringify(payload.customer) : ''].filter(Boolean).join('\n');
+  if (navigator.clipboard) navigator.clipboard.writeText(summary).then(()=>toast('Request copied. Open this page in Telegram to submit it.'),()=>toast('Open this page in Telegram to submit your request.'));
+  else toast('Open this page in Telegram to submit your request.');
+}
+function openModal(item) { $('modalTitle').textContent = item ? 'Request: '+item.name : 'Contact '+APP.title; $('modalIntro').textContent=item ? 'Share your details and we will follow up about '+item.name+'.' : 'Send a message and we will get back to you.'; $('modal').classList.add('open'); $('requestForm').dataset.item=item?item.name:''; }
+function closeModal() { $('modal').classList.remove('open'); }
+$('modalClose').onclick=closeModal; $('modal').addEventListener('click',e=>{if(e.target===$('modal'))closeModal();});
+$('requestForm').addEventListener('submit',e=>{e.preventDefault();const f=new FormData(e.target);sendRequest({type:APP.type==='booking'?'booking_request':APP.type==='store'?'store_enquiry':APP.type==='restaurant'?'food_order_enquiry':'contact_request',title:APP.title,item:e.target.dataset.item||'',customer:{name:f.get('name'),contact:f.get('contact'),when:f.get('when'),message:f.get('message')}});closeModal();toast('Request prepared.');});
+function renderItems(){ $('items').innerHTML=''; APP.items.forEach((item,index)=>{const card=document.createElement('article');card.className='card';const art=document.createElement('div');art.className='card-art';art.textContent=['✦','◇','✧','◎','✺','◈'][index%6];const body=document.createElement('div');body.className='card-body';const h=document.createElement('h3');h.textContent=item.name;const p=document.createElement('p');p.textContent=item.symbol ? item.symbol+' · '+(item.id||'Digital asset') : 'Discover more about '+item.name+'. Contact us for details and availability.';const foot=document.createElement('div');foot.className='card-foot';const price=document.createElement('span');price.className='price';price.textContent=item.price;const btn=document.createElement('button');btn.className='item-btn';btn.textContent=APP.type==='store'?'Add to bag':APP.type==='crypto'?'View asset':APP.type==='blog'?'Read more':APP.type==='portfolio'?'Enquire':' '+({booking:'Book now',restaurant:'Order enquiry',real_estate:'Request viewing',education:'Enquire now',events:'Reserve interest',fitness:'Choose plan',saas:'Get access',agency:'Request service'}[APP.type]||'Get details');btn.onclick=()=>{if(APP.type==='store'){cart.push(item);renderCart();openCart();}else if(APP.type==='crypto'){const url='https://www.coingecko.com/en/coins/'+encodeURIComponent(item.id||item.name.toLowerCase());if(tg)tg.openLink(url);else window.open(url,'_blank','noopener');}else if(APP.type==='blog'){openModal(item);}else{openModal(item);}};foot.append(price,btn);body.append(h,p,foot);card.append(art,body);$('items').append(card);});}
+function renderCart(){ $('cartItems').innerHTML='';cart.forEach((item,i)=>{const row=document.createElement('div');row.className='cart-line';const name=document.createElement('strong');name.textContent=item.name+' · '+item.price;const remove=document.createElement('button');remove.textContent='Remove';remove.className='secondary';remove.onclick=()=>{cart.splice(i,1);renderCart();};row.append(name,remove);$('cartItems').append(row);});$('cartCount').textContent=cart.length;}
+function openCart(){$('drawer').classList.add('open');$('overlay').classList.add('open');}function closeCart(){$('drawer').classList.remove('open');$('overlay').classList.remove('open');}
+$('overlay').onclick=closeCart;$('closeCart').onclick=closeCart;$('navAction').onclick=()=>APP.type==='store'?openCart():openModal(null);$('contactBtn').onclick=()=>openModal(null);
+$('checkout').onclick=()=>{if(!cart.length){toast('Add something to your bag first.');return;}sendRequest({type:'store_order',store:APP.title,items:cart.map(x=>({name:x.name,price:x.price,quantity:1}))});cart.length=0;renderCart();closeCart();toast('Order request prepared.');};
+renderItems();renderCart();
+</script></body></html>""".replace("__APP_CONFIG__", config)
 
-    else:
-        if not parsed_items:
-            parsed_items = ["Fast Delivery", "24/7 Support", "Verified Quality"]
-        badges = "".join([
-            f'<div class="bg-gray-900 border border-{c}-500/30 rounded-xl p-3 text-left text-xs text-white">✦ {feat}</div>'
-            for feat in parsed_items
-        ])
-        body_section = f"""
-        <div class="space-y-2">{badges}</div>
-        <button onclick="alert('Contact request sent!')" class="w-full py-3 bg-{c}-500/20 border border-{c}-500 text-{c}-300 font-bold rounded-xl text-xs uppercase tracking-wider">
-            Get In Touch
-        </button>"""
-
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{title}</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <style>.app-glow {{ box-shadow: 0 0 22px rgba({rgb}, 0.18); }}</style>
-</head>
-<body class="bg-gray-950 text-{c}-400 min-h-screen font-sans p-4 flex flex-col items-center justify-between">
-    <div class="max-w-md w-full space-y-4">
-        <div class="bg-gray-900 border border-{c}-500/30 rounded-2xl p-4 app-glow text-left">
-            <div class="text-[10px] uppercase tracking-[.22em] text-{c}-400 font-bold">{copy["eyebrow"]}</div>
-            <h1 class="text-2xl font-bold text-white tracking-tight mt-2">{copy["headline"]}</h1>
-            <p class="text-xs text-gray-400 mt-2">{desc}</p>
-            <span class="inline-block mt-4 bg-{c}-500/10 border border-{c}-500/40 px-2.5 py-1 rounded-full text-[10px] text-{c}-400 font-bold">{copy["status"]}</span>
-        </div>
-        <h2 class="text-sm font-bold uppercase tracking-wider text-white pt-2">{copy["section"]}</h2>
-        {body_section}
-    </div>
-    <div class="max-w-md w-full mt-6">
-        <button onclick="Telegram.WebApp.close()" class="w-full py-3 bg-{c}-500 hover:bg-{c}-400 text-gray-950 font-bold rounded-xl transition uppercase tracking-wider text-xs">
-            Close Mini-App
-        </button>
-    </div>
-    <script>
-        const tg = window.Telegram?.WebApp;
-        if (tg) {{ tg.ready(); tg.expand(); }}
-        function orderItem(name, price) {{ alert("✅ Selected: " + name + " (" + price + ")"); }}
-        {crypto_script}
-    </script>
-</body>
-</html>"""
 
 def fetch_pair_price(symbol: str, asset_type: str = "crypto") -> float | None:
     symbol_clean = symbol.lower().strip()
