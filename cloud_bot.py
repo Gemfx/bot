@@ -4,6 +4,7 @@ import uuid
 import time
 import asyncio
 import json
+import base64
 from urllib.parse import urlparse
 from contextlib import asynccontextmanager
 
@@ -27,6 +28,7 @@ from telegram.request import HTTPXRequest
 
 from telethon import TelegramClient
 from telethon.sessions import StringSession
+from website_image_generation import generate_hero_image_data_uri
 
 load_dotenv()
 
@@ -330,6 +332,18 @@ api_app = FastAPI(title="Cloud Bot & Interactive Web Studio API", lifespan=lifes
 @api_app.get("/", response_class=JSONResponse)
 def root():
     return {"status": "online", "service": "Cloud Bot & Interactive Builder Active"}
+
+@api_app.get("/assets/{site_id}.jpg")
+async def generated_site_image(site_id: str):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id):
+        raise HTTPException(status_code=404, detail="Image not found.")
+    try:
+        response = supabase_storage_request("GET", f"sites/{site_id}.jpg")
+        from fastapi.responses import Response
+        return Response(content=response.content, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+    except Exception:
+        raise HTTPException(status_code=404, detail="Image not found.")
+
 
 @api_app.get("/apps/{site_id}", response_class=HTMLResponse)
 async def serve_generated_app(site_id: str):
@@ -1959,8 +1973,24 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
         reply_markup=ReplyKeyboardRemove()
     )
     try:
-        html_code = render_interactive_webapp(build_data)
         site_id = f"app_{uuid.uuid4().hex[:8]}"
+        generated_image = await asyncio.to_thread(
+            generate_hero_image_data_uri,
+            build_data.get("title", "Business website"),
+            build_data.get("desc", ""),
+            build_data.get("type", "custom"),
+            build_data.get("design_style", "modern"),
+        )
+        if generated_image:
+            image_bytes = base64.b64decode(generated_image.split(",", 1)[1], validate=True)
+            await asyncio.to_thread(
+                supabase_storage_request,
+                "POST", f"sites/{site_id}.jpg",
+                data=image_bytes,
+                headers={"Content-Type": "image/jpeg", "x-upsert": "true"},
+            )
+            build_data["images"] = [f"{os.getenv('RENDER_EXTERNAL_URL', '').rstrip('/')}/assets/{site_id}.jpg"]
+        html_code = render_interactive_webapp(build_data)
         await asyncio.to_thread(upload_site_to_supabase, site_id, html_code)
         await asyncio.to_thread(write_site_file_atomic, site_id, html_code)
         user_id = update.effective_user.id
