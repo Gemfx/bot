@@ -248,7 +248,6 @@ async def lifespan(app: FastAPI):
             await discord_task
         except Exception as e:
             print(f"[!] Discord companion stopped: {e}")
-
     if tg_app_global:
         await tg_app_global.updater.stop()
         await tg_app_global.stop()
@@ -497,8 +496,7 @@ async def handle_webapp_order(update: Update, context: ContextTypes.DEFAULT_TYPE
     if not message or not message.web_app_data:
         return
     try:
-        payload = json.loads(message.web_app_data.data)
-        request_type = str(payload.get("type", "contact_request"))[:50]
+        payload = json.loads(message.web_app_data.data)        request_type = str(payload.get("type", "contact_request"))[:50]
         customer = payload.get("customer") if isinstance(payload.get("customer"), dict) else {}
         lines = [
             "📩 NEW WEBSITE REQUEST",
@@ -657,12 +655,21 @@ async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
     title_labels = {"store":"Store Name","crypto":"Crypto Platform Name","booking":"Booking Business Name","portfolio":"Portfolio Name"}
     label = title_labels.get(app_type, (context.user_data["build_data"].get("custom_type") or app_type.replace("_"," ").title()) + " Name")
     title_options = {
-        "store":["Gemi Wears Store","Urban Threads","The Style House","My Online Store"],
-        "crypto":["Alpha Vault","Nova Staking Hub","CoinSphere","Digital Asset Hub"],
-        "booking":["Luxe Appointment Studio","QuickBook","Prime Services","EasyAppointments"],
-        "portfolio":["Creative Studio","My Professional Profile","Personal Brand Hub","The Workroom"],
+        "store":["Gemi Wears Store","Urban Threads","The Style House","Everyday Finds"],
+        "crypto":["Alpha Vault","NovaChain","CoinSphere","Digital Asset Hub"],
+        "booking":["Luxe Appointment Studio","Prime Appointments","QuickBook Studio","The Booking Desk"],
+        "portfolio":["Creative Studio","The Workfolio","Pixel & Proof","My Professional Profile"],
+        "agency":["Northstar Creative","Mosaic Media House","The Growth Studio","Brightline Agency"],
+        "restaurant":["Savor & Co.","The Olive Table","Ember Kitchen","Fork & Flame"],
+        "real_estate":["Haven Properties","KeyStone Realty","UrbanNest Homes","The Property Collective"],
+        "education":["BrightPath Academy","SkillSpring","The Learning Hub","NextStep Institute"],
+        "events":["Gather & Glow","The Event Edit","Moments Collective","Elevate Experiences"],
+        "saas":["Orbit Workspace","FlowPilot","Nexa Suite","Workwise"],
+        "fitness":["Pulse Fitness Studio","Form & Function","Peak Performance Club","Stronger Everyday"],
+        "blog":["The Daily Edit","Open Notebook","The Perspective Journal","Modern Dispatch"],
+        "custom":["The Foundry","Northstar Studio","Mosaic Collective","Goodroot"],
     }
-    keyboard = [[name] for name in title_options.get(app_type, ["The "+label,"Modern "+label,"My "+label,"Create My Brand"])]
+    keyboard = [[name] for name in title_options.get(app_type, title_options["custom"])]
     keyboard.append(["✍️ Enter my own name"])
     await update.message.reply_text(f"✏️ **Step 2 of 5: {label}**\n\nChoose a name idea or enter your own:", reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True), parse_mode="Markdown")
     return STEP_TITLE
@@ -703,16 +710,26 @@ def item_selection_keyboard(context):
     options = context.user_data.get("item_option_values", ITEM_OPTIONS.get(app_type, []))
     selected = set(context.user_data.get("item_selected", []))
     keyboard = []
+    # Two clear choices per row make the selection panel shorter and easier to use.
+    row = []
     for index, option in enumerate(options):
         mark = "☑️" if option in selected else "▫️"
-        keyboard.append([InlineKeyboardButton(f"{mark} {option[:42]}", callback_data=f"bi:{index}")])
-    keyboard.append([InlineKeyboardButton("✍️ Add my own", callback_data="bi:custom"), InlineKeyboardButton(f"Done ({len(selected)})", callback_data="bi:done")])
+        row.append(InlineKeyboardButton(f"{mark} {option[:32]}", callback_data=f"bi:toggle:{index}"))
+        if len(row) == 2:
+            keyboard.append(row)
+            row = []
+    if row:
+        keyboard.append(row)
+    keyboard.append([
+        InlineKeyboardButton("✍️ Add my own", callback_data="bi:custom"),
+        InlineKeyboardButton(f"✅ Done — {len(selected)} selected", callback_data="bi:done"),
+    ])
     return InlineKeyboardMarkup(keyboard)
 
 
 async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    action = query.data
+    action = query.data or ""
     if action == "bi:custom":
         await query.answer()
         context.user_data["awaiting_custom_item"] = True
@@ -721,34 +738,45 @@ async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     if action == "bi:done":
         selected = context.user_data.get("item_selected", [])
         if not selected:
-            await query.answer("Select at least one item first.", show_alert=True)
+            await query.answer("Please select at least one option first.", show_alert=True)
             return STEP_ITEMS
         app_type = context.user_data.get("build_data", {}).get("type", "store")
         context.user_data["build_data"]["items"] = ", ".join(selected) if app_type == "store" else selected
+        await query.answer("Your selections are saved.")
         await query.edit_message_text("✅ Selection complete: " + ", ".join(selected[:12]))
         await query.message.reply_text("🎨 Step 5: Choose a colour or enter your own HEX colour.", reply_markup=theme_keyboard())
         return STEP_THEME
-    if action.startswith("bi:"):
-        await query.answer()
+
+    if action.startswith("bi:toggle:") or action.startswith("bi:"):
         try:
-            index = int(action.split(":", 1)[1])
+            index = int(action.rsplit(":", 1)[1])
             options = context.user_data.get("item_option_values", [])
+            if not 0 <= index < len(options):
+                await query.answer("That option is no longer available. Please restart this step.", show_alert=True)
+                return STEP_ITEMS
             value = options[index]
         except (ValueError, IndexError):
+            await query.answer("Please choose one of the displayed options.", show_alert=True)
             return STEP_ITEMS
+
         selected = context.user_data.setdefault("item_selected", [])
         if value in selected:
             selected.remove(value)
+            response = f"Removed {value}"
         else:
             selected.append(value)
+            response = f"Selected {value}"
+        await query.answer(response)
         await query.edit_message_reply_markup(reply_markup=item_selection_keyboard(context))
+        return STEP_ITEMS
+
+    await query.answer()
     return STEP_ITEMS
 
 
 def theme_keyboard():
     names = list(THEME_PALETTES)
-    keyboard = []
-    for index in range(0, len(names), 2):
+    keyboard = []    for index in range(0, len(names), 2):
         keyboard.append([f"🎨 {THEME_PALETTES[name]['label']}" for name in names[index:index + 2]])
     keyboard.append(["🌈 Choose my own HEX colour"])
     return ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=True)
@@ -997,8 +1025,7 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     return ConversationHandler.END
 
-async def build_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data.pop("build_data", None)
+async def build_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):    context.user_data.pop("build_data", None)
     await update.message.reply_text("❌ Mini-App builder cancelled.", reply_markup=ReplyKeyboardRemove())
     return ConversationHandler.END
 
