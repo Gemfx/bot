@@ -105,6 +105,22 @@ class MiniAppSafetyTests(unittest.TestCase):
         })
         self.assertIn("--accent:#10b981", html)
 
+    def test_enquiry_form_has_accessible_validation_feedback(self):
+        html = cloud_bot.render_interactive_webapp({"type": "agency", "title": "Demo"})
+        self.assertIn('id="requestFeedback"', html)
+        self.assertIn('aria-live="polite"', html)
+        self.assertIn("Please enter your name (at least 2 characters).", html)
+        self.assertIn("Please enter a valid phone number or email address.", html)
+        self.assertIn("Your request was sent successfully.", html)
+        self.assertIn("We could not send your request.", html)
+
+    def test_enquiry_form_uses_name_and_contact_autocomplete(self):
+        html = cloud_bot.render_interactive_webapp({"type": "agency"})
+        self.assertIn('autocomplete="name"', html)
+        self.assertIn('autocomplete="email"', html)
+        self.assertIn('minlength="2"', html)
+        self.assertIn('minlength="5"', html)
+
     def test_store_cart_persists_per_site_and_validates_saved_items(self):
         html = cloud_bot.render_interactive_webapp({"type": "store", "title": "Demo Store"})
         self.assertIn("website-cart:", html)
