@@ -197,6 +197,7 @@ async def lifespan(app: FastAPI):
         tg_app_global.add_handler(CommandHandler(["help", "HELP"], tg_help))
         tg_app_global.add_handler(CommandHandler(["crypto", "CRYPTO"], tg_crypto))
         tg_app_global.add_handler(CommandHandler(["myapps", "MYAPPS"], tg_myapps))
+        tg_app_global.add_handler(CommandHandler(["edit", "EDIT"], tg_edit))
 
         await tg_app_global.initialize()
         await tg_app_global.start()
@@ -204,6 +205,7 @@ async def lifespan(app: FastAPI):
         tg_menu = [
             BotCommand("build", "Interactive Mini-App Builder"),
             BotCommand("myapps", "View your saved Mini-Apps"),
+            BotCommand("edit", "Update an existing Mini-App"),
             BotCommand("cancel", "Cancel Current Build"),
             BotCommand("crypto", "Crypto Price Lookup"),
             BotCommand("help", "Show Commands"),
@@ -813,6 +815,68 @@ def save_saved_projects(projects: list) -> None:
     with open(temp_path, "w", encoding="utf-8") as f:
         json.dump(projects, f, ensure_ascii=False, indent=2)
     os.replace(temp_path, PROJECTS_INDEX_PATH)
+
+async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id if update.effective_user else None
+    if not is_telegram_owner(user_id):
+        return
+    args = context.args or []
+    projects = [p for p in load_saved_projects() if str(p.get('user_id')) == str(user_id)]
+    if not args:
+        rows = [f"{p.get('site_id')} — {p.get('title', 'Untitled')}" for p in projects[-20:]]
+        await update.message.reply_text('Update a saved Mini-App without changing its URL.\n\nYour saved apps:\n' + ('\n'.join(rows) if rows else 'No saved apps yet.') + '\n\nCommands:\n/edit SITE_ID title New name\n/edit SITE_ID desc New description\n/edit SITE_ID items Item One, Item Two\n/edit SITE_ID color #16A34A')
+        return
+    if len(args) < 3:
+        await update.message.reply_text('Usage: /edit SITE_ID title New name (or desc, items, color). Use /edit to see your saved app IDs.')
+        return
+    site_id = args[0]
+    if not re.fullmatch(r'app_[A-Za-z0-9_-]{1,100}', site_id):
+        await update.message.reply_text('That Mini-App ID is invalid. Use /edit to see your saved app IDs.')
+        return
+    project = next((p for p in projects if p.get('site_id') == site_id), None)
+    if not project:
+        await update.message.reply_text('That saved Mini-App was not found in your account.')
+        return
+    field = args[1].lower(); value = ' '.join(args[2:]).strip()
+    data = project.get('build_data')
+    if not isinstance(data, dict):
+        data = {'type': project.get('type', 'store'), 'title': project.get('title', 'Untitled'), 'desc': 'A better experience starts here.', 'items': []}
+        try:
+            file_path = await asyncio.to_thread(ensure_site_file_available, site_id)
+            with open(file_path, 'r', encoding='utf-8') as handle: html_code = handle.read()
+            match = re.search(r'const APP = (\{.*?\});', html_code, re.S)
+            if match:
+                saved = json.loads(match.group(1)); data['items'] = saved.get('items', []); data['images'] = saved.get('images', [])
+        except Exception as exc:
+            print(f'[!] Could not load edit data for {site_id}: {exc}')
+    if field == 'title' and value and len(value) <= 100:
+        data['title'] = value
+    elif field in ('desc', 'description') and value and len(value) <= 500:
+        data['desc'] = value
+    elif field == 'items':
+        values = [part.strip()[:180] for part in value.split(',') if part.strip()]
+        if not values or len(values) > 60:
+            await update.message.reply_text('Provide between 1 and 60 listing names, separated by commas.')
+            return
+        data['items'] = values
+    elif field in ('color', 'theme') and re.fullmatch(r'#[0-9a-fA-F]{6}', value):
+        data['theme_hex'] = value; data['theme'] = 'custom'
+    else:
+        await update.message.reply_text('Invalid update. Use title (max 100 chars), desc (max 500), items (comma-separated) or color (#RRGGBB).')
+        return
+    status = await update.message.reply_text('Updating your existing Mini-App...')
+    try:
+        html_code = render_interactive_webapp(data)
+        await asyncio.to_thread(upload_site_to_supabase, site_id, html_code)
+        with open(os.path.join(GENERATED_SITES_DIR, f'{site_id}.html'), 'w', encoding='utf-8') as handle: handle.write(html_code)
+        project['title'] = str(data.get('title', 'Untitled'))[:100]; project['type'] = str(data.get('type', 'store'))[:30]
+        project['build_data'] = data; project['updated_at'] = int(time.time())
+        save_saved_projects(load_saved_projects())
+        live_url = os.getenv('RENDER_EXTERNAL_URL', 'https://your-app-name.onrender.com').rstrip('/') + f'/apps/{site_id}'
+        await status.edit_text(f"Updated successfully! Your existing website link is unchanged:\n{live_url}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('Open updated Mini-App', web_app={'url': live_url})], [InlineKeyboardButton('Open in browser', url=live_url)]]))
+    except Exception as exc:
+        print(f'[!] Mini-App update failed for {site_id}: {exc}')
+        await status.edit_text('Update failed. The previous saved website has been kept.')
 
 async def tg_myapps(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id if update.effective_user else None
@@ -1450,7 +1514,7 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
         user_id = update.effective_user.id
         USER_WEB_PROJECTS.setdefault(user_id, []).append({"site_id": site_id, "title": build_data.get("title", "Untitled"), "type": build_data.get("type", "store")})
         projects = load_saved_projects()
-        projects.append({"site_id": site_id, "user_id": int(user_id), "title": str(build_data.get("title", "Untitled"))[:100], "type": str(build_data.get("type", "store"))[:30], "created_at": int(time.time())})
+        projects.append({"site_id": site_id, "user_id": int(user_id), "title": str(build_data.get("title", "Untitled"))[:100], "type": str(build_data.get("type", "store"))[:30], "build_data": build_data, "created_at": int(time.time())})
         save_saved_projects(projects)
 
         base_url = os.getenv("RENDER_EXTERNAL_URL", "https://your-app-name.onrender.com").rstrip("/")
