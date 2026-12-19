@@ -92,7 +92,9 @@ def download_site_from_supabase(site_id: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id):
         raise ValueError("Invalid Mini-App site ID.")
     response = supabase_storage_request("GET", f"sites/{site_id}.html")
-    return response.text
+    # Supabase may omit a charset; requests can then decode non-ASCII HTML incorrectly.
+    # The builder uploads UTF-8 bytes, so decode explicitly as UTF-8 for verification.
+    return response.content.decode("utf-8")
 
 
 def ensure_site_file_available(site_id: str) -> str:
