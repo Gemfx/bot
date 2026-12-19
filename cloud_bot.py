@@ -513,7 +513,7 @@ def render_interactive_webapp(data: dict) -> str:
     def safe_text(value, default="", maximum=500):
         if not isinstance(value, (str, int, float)) or isinstance(value, bool):
             value = default
-        return str(value).replace("\\x00", "")[:maximum]
+        return str(value).replace("\x00", "")[:maximum]
 
     title = safe_text(data.get("title"), "My Website", 100).strip() or "My Website"
     desc = safe_text(data.get("desc"), "A better experience starts here.", 500)
