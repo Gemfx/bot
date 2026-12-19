@@ -289,8 +289,8 @@ class StorageFallbackTests(unittest.TestCase):
             cache_path = os.path.join(folder, "projects.json")
             with open(cache_path, "w", encoding="utf-8") as handle:
                 json.dump(cached_projects, handle)
-            with patch.object(cloud_bot, "PROJECTS_INDEX_PATH", cache_path), \\
-                 patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \\
+            with patch.object(cloud_bot, "PROJECTS_INDEX_PATH", cache_path), \
+                 patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \
                  patch.object(cloud_bot, "download_projects_index", side_effect=requests.ConnectionError("offline")):
                 self.assertEqual(cloud_bot.load_saved_projects(), cached_projects)
 
@@ -300,8 +300,8 @@ class StorageFallbackTests(unittest.TestCase):
         projects = [{"site_id": "app_new", "title": "New site"}]
         with tempfile.TemporaryDirectory() as folder:
             cache_path = os.path.join(folder, "projects.json")
-            with patch.object(cloud_bot, "PROJECTS_INDEX_PATH", cache_path), \\
-                 patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \\
+            with patch.object(cloud_bot, "PROJECTS_INDEX_PATH", cache_path), \
+                 patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \
                  patch.object(cloud_bot, "upload_projects_index", side_effect=RuntimeError("storage unavailable")):
                 with self.assertRaisesRegex(RuntimeError, "storage unavailable"):
                     cloud_bot.save_saved_projects(projects)
