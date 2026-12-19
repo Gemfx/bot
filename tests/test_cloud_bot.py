@@ -187,6 +187,22 @@ class MiniAppDesignUpgradeTests(unittest.TestCase):
         self.assertNotIn('<script>alert("x")</script>', html)
 
 
+    def test_listing_controls_include_category_filter_and_price_sort(self):
+        html = cloud_bot.render_interactive_webapp({
+            "type": "store",
+            "items": [
+                {"name": "T-shirt", "price": "₦12,000", "category": "Clothing"},
+                {"name": "Sneakers", "price": "₦35,000", "category": "Footwear"},
+            ],
+        })
+        self.assertIn('id="itemCategory"', html)
+        self.assertIn('value="price_low"', html)
+        self.assertIn('value="price_high"', html)
+        self.assertIn('id="clearListingFilters"', html)
+        self.assertIn('"category": "Clothing"', html)
+        self.assertIn("numericPrice", html)
+        self.assertIn("matchesCategory", html)
+
 class MiniAppInputHardeningTests(unittest.TestCase):
     def test_renderer_restricts_untrusted_site_type_before_html_interpolation(self):
         html = cloud_bot.render_interactive_webapp({
@@ -497,8 +513,7 @@ class StorageReliabilityTests(unittest.TestCase):
                 cloud_bot.upload_site_to_supabase("app_test123", "<html>new</html>")
 
     def test_missing_local_site_is_restored_atomically_from_storage(self):
-        import os
-        import tempfile
+        import os        import tempfile
 
         with tempfile.TemporaryDirectory() as folder:
             old_dir = cloud_bot.GENERATED_SITES_DIR
