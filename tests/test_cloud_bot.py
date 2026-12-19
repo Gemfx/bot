@@ -115,6 +115,16 @@ class MiniAppInputHardeningTests(unittest.TestCase):
         self.assertIn('data-site-type="custom"', html)
         self.assertNotIn('onmouseover="alert(1)', html)
 
+
+    def test_renderer_removes_null_bytes_from_user_controlled_text(self):
+        html = cloud_bot.render_interactive_webapp({
+            "type": "store",
+            "title": "Safe\\x00Title",
+            "desc": "Description\\x00text",
+        })
+        self.assertNotIn("\\x00", html)
+        self.assertIn("SafeTitle", html)
+
     def test_renderer_handles_malformed_types_and_theme_without_crashing(self):
         html = cloud_bot.render_interactive_webapp({
             "type": ["not", "a", "type"],
