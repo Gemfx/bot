@@ -192,7 +192,6 @@ async def lifespan(app: FastAPI):
         # Route inline-keyboard callbacks globally. ConversationHandler can otherwise
         # swallow callback updates when its current state is out of sync.
         tg_app_global.add_handler(CallbackQueryHandler(crypto_coin_callback, pattern=r"^cc:"))
-        tg_app_global.add_handler(CallbackQueryHandler(build_item_callback, pattern=r"^bi:"))
         tg_app_global.add_handler(MessageHandler(filters.StatusUpdate.WEB_APP_DATA, handle_webapp_order))
         tg_app_global.add_handler(CommandHandler(["help", "HELP"], tg_help))
         tg_app_global.add_handler(CommandHandler(["crypto", "CRYPTO"], tg_crypto))
@@ -717,21 +716,17 @@ def item_selection_keyboard(context):
     options = context.user_data.get("item_option_values", ITEM_OPTIONS.get(app_type, []))
     selected = set(context.user_data.get("item_selected", []))
     keyboard = []
-    # Two clear choices per row make the selection panel shorter and easier to use.
     row = []
-    for index, option in enumerate(options):
+    for option in options:
         mark = "☑️" if option in selected else "▫️"
-        row.append(InlineKeyboardButton(f"{mark} {option[:32]}", callback_data=f"bi:toggle:{index}"))
+        row.append(f"{mark} {option}")
         if len(row) == 2:
             keyboard.append(row)
             row = []
     if row:
         keyboard.append(row)
-    keyboard.append([
-        InlineKeyboardButton("✍️ Add my own", callback_data="bi:custom"),
-        InlineKeyboardButton(f"✅ Done — {len(selected)} selected", callback_data="bi:done"),
-    ])
-    return InlineKeyboardMarkup(keyboard)
+    keyboard.append(["✍️ Add my own", f"✅ Done selecting ({len(selected)})"])
+    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=False)
 
 
 async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -947,6 +942,7 @@ async def crypto_coin_callback(update: Update, context: ContextTypes.DEFAULT_TYP
 
 async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chosen = update.message.text.strip()
+
     if context.user_data.get("awaiting_custom_coin"):
         additions = []
         for value in [part.strip() for part in chosen.split(",") if part.strip()]:
@@ -959,15 +955,76 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data["awaiting_custom_coin"] = False
         await update.message.reply_text("🎨 Choose a colour or enter your own HEX colour:", reply_markup=theme_keyboard())
         return STEP_THEME
+
     if context.user_data.get("awaiting_custom_item"):
         values = [value.strip() for value in chosen.split(",") if value.strip()]
-        context.user_data.setdefault("item_selected", []).extend(values)
+        selected = context.user_data.setdefault("item_selected", [])
+        for value in values:
+            if value not in selected:
+                selected.append(value)
         context.user_data["awaiting_custom_item"] = False
-        await update.message.reply_text("Added your entries. Use the selection buttons to add more, then press Done.", reply_markup=item_selection_keyboard(context))
+        await update.message.reply_text(
+            "Added your entries. Tap more options or press Done selecting.",
+            reply_markup=item_selection_keyboard(context)
+        )
         return STEP_ITEMS
+
+    if chosen == "✍️ Add my own":
+        context.user_data["awaiting_custom_item"] = True
+        await update.message.reply_text(
+            "Type your own items or services, separated by commas:",
+            reply_markup=ReplyKeyboardRemove()
+        )
+        return STEP_ITEMS
+
+    if chosen.startswith("✅ Done selecting"):
+        selected = context.user_data.get("item_selected", [])
+        if not selected:
+            await update.message.reply_text(
+                "Please select at least one option before continuing.",
+                reply_markup=item_selection_keyboard(context)
+            )
+            return STEP_ITEMS
+        app_type = context.user_data.get("build_data", {}).get("type", "store")
+        context.user_data["build_data"]["items"] = ", ".join(selected) if app_type == "store" else selected
+        await update.message.reply_text(
+            "✅ Selection complete: " + ", ".join(selected[:12]),
+            reply_markup=ReplyKeyboardRemove()
+        )
+        await update.message.reply_text(
+            "🎨 Step 5: Choose a colour or enter your own HEX colour.",
+            reply_markup=theme_keyboard()
+        )
+        return STEP_THEME
+
+    options = context.user_data.get("item_option_values", [])
+    matched = None
+    for option in options:
+        if chosen == f"☑️ {option}" or chosen == f"▫️ {option}":
+            matched = option
+            break
+
+    if matched is not None:
+        selected = context.user_data.setdefault("item_selected", [])
+        if matched in selected:
+            selected.remove(matched)
+        else:
+            selected.append(matched)
+        await update.message.reply_text(
+            f"{'Selected' if matched in selected else 'Removed'}: {matched}",
+            reply_markup=item_selection_keyboard(context)
+        )
+        return STEP_ITEMS
+
     values = [value.strip() for value in chosen.split(",") if value.strip()]
-    context.user_data.setdefault("item_selected", []).extend(values)
-    await update.message.reply_text("Added your custom entries. Use the selection buttons to add more, then press Done.", reply_markup=item_selection_keyboard(context))
+    selected = context.user_data.setdefault("item_selected", [])
+    for value in values:
+        if value not in selected:
+            selected.append(value)
+    await update.message.reply_text(
+        "Added your custom entries. Tap more options or press Done selecting.",
+        reply_markup=item_selection_keyboard(context)
+    )
     return STEP_ITEMS
 
 
