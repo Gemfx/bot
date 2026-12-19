@@ -152,10 +152,19 @@ TICKER_MAP = {
 }
 
 THEME_PALETTES = {
-    "emerald": {"accent": "emerald", "hex": "16, 185, 129"},
-    "blue":    {"accent": "sky",     "hex": "14, 165, 233"},
-    "purple":  {"accent": "purple",  "hex": "168, 85, 247"},
-    "gold":    {"accent": "amber",   "hex": "245, 158, 11"},
+    "emerald": {"label": "Emerald", "hex": "#10b981"},
+    "blue": {"label": "Ocean Blue", "hex": "#0ea5e9"},
+    "purple": {"label": "Royal Purple", "hex": "#a855f7"},
+    "gold": {"label": "Luxury Gold", "hex": "#f59e0b"},
+    "rose": {"label": "Rose", "hex": "#f43f5e"},
+    "red": {"label": "Crimson", "hex": "#ef4444"},
+    "orange": {"label": "Sunset Orange", "hex": "#f97316"},
+    "yellow": {"label": "Solar Yellow", "hex": "#eab308"},
+    "teal": {"label": "Teal", "hex": "#14b8a6"},
+    "cyan": {"label": "Electric Cyan", "hex": "#06b6d4"},
+    "indigo": {"label": "Indigo", "hex": "#6366f1"},
+    "pink": {"label": "Pink", "hex": "#ec4899"},
+    "slate": {"label": "Slate", "hex": "#64748b"},
 }
 
 @asynccontextmanager
@@ -171,7 +180,7 @@ async def lifespan(app: FastAPI):
                 STEP_TYPE:  [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_type)],
                 STEP_TITLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_title)],
                 STEP_DESC:  [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_desc)],
-                STEP_ITEMS: [CallbackQueryHandler(crypto_coin_callback, pattern=r"^cc:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
+                STEP_ITEMS: [CallbackQueryHandler(crypto_coin_callback, pattern=r"^cc:"), CallbackQueryHandler(build_item_callback, pattern=r"^bi:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
                 STEP_THEME: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_theme)],
             },
             fallbacks=[CommandHandler(["cancel", "CANCEL"], build_cancel)],
@@ -708,12 +717,17 @@ async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     context.user_data["build_data"] = {}
     keyboard = [
-        ["🛍 E-Commerce Store", "📈 Crypto / Staking"],
-        ["📅 Service Booking", "🌐 Portfolio / Brand Page"],
+        ["🛍 E-Commerce Store", "📅 Booking Website"],
+        ["🌐 Portfolio", "🏢 Business / Agency"],
+        ["🍽 Restaurant / Food", "🏠 Real Estate"],
+        ["🎓 Education / Courses", "🎟 Events / Tickets"],
+        ["💻 SaaS / Web App", "💪 Fitness / Wellness"],
+        ["📰 Blog / Magazine", "📈 Crypto / Staking"],
+        ["✨ Custom Website"],
     ]
     await update.message.reply_text(
         "🛠 **Interactive Mini-App Builder (Step 1 of 5)**\n\n"
-        "What type of Mini-App do you want to build?\n"
+        "What kind of website or Mini-App do you want to create? Choose a category or build your own idea.\n"
         "_(Send /cancel at any time to stop)_",
         reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
         parse_mode="Markdown"
