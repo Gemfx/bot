@@ -681,19 +681,162 @@ async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return STEP_TITLE
 
 DESC_OPTIONS = {
-    "store":["Premium products made for everyday style.","Discover quality products at great prices.","Your destination for unique finds and essentials.","A collection selected with care, made for you."],
-    "crypto":["Explore digital assets and staking opportunities in one place.","Discover and track a wide range of cryptocurrencies.","Your hub for digital assets, portfolio insights, and crypto tools."],
-    "booking":["Book trusted services quickly and conveniently.","Simple online booking for services that fit your schedule.","Quality services, easy scheduling, and a smooth experience."],
-    "portfolio":["A showcase of my skills, projects, and professional journey.","Building thoughtful solutions through creativity and technology.","Explore my work, experience, and the value I bring."],
-    "agency":["We help ambitious brands turn ideas into meaningful results.","Creative strategy, thoughtful design and digital solutions."],
-    "restaurant":["Freshly prepared favourites, made for good moments.","Discover our menu and enjoy something delicious."],
-    "real_estate":["Find spaces that fit your lifestyle and goals.","Explore properties and arrange a viewing with our team."],
-    "education":["Practical learning for your next big step.","Build useful skills with flexible learning experiences."],
-    "events":["Discover experiences, connect with people and make memories.","Find your next event and reserve your interest."],
-    "saas":["Simple digital tools designed to help you work smarter.","Explore features built around your workflow."],
-    "fitness":["Personalised support for a stronger, healthier routine.","Find a plan that fits your goals and lifestyle."],
-    "blog":["Ideas, stories and perspectives worth your time.","Explore fresh insights across topics that matter."],
-    "custom":["A digital experience designed around your idea.","Tell your story and help visitors take the next step."]
+    "store": [
+        "Premium products made for everyday style.",
+        "Discover quality products at great prices.",
+        "Your destination for unique finds and everyday essentials.",
+        "A carefully curated collection, made for you.",
+        "Shop the latest trends and timeless favourites.",
+        "Quality, value and style come together here.",
+        "Find products that fit your lifestyle.",
+        "Thoughtful choices. Great products. Better shopping.",
+        "Explore our collection and discover something special.",
+        "Everything you need, all in one place."
+    ],
+    "crypto": [
+        "Explore digital assets and staking opportunities in one place.",
+        "Discover and track a wide range of cryptocurrencies.",
+        "Your hub for digital assets, portfolio insights and crypto tools.",
+        "Stay informed and explore the evolving world of digital finance.",
+        "A smarter starting point for your crypto journey.",
+        "Explore market opportunities across the digital asset space.",
+        "Discover crypto projects and keep your portfolio in view.",
+        "Your gateway to cryptocurrency information and insights.",
+        "Navigate digital assets with useful tools and clear information.",
+        "Explore the possibilities of blockchain and digital currencies."
+    ],
+    "booking": [
+        "Book trusted services quickly and conveniently.",
+        "Simple online booking for services that fit your schedule.",
+        "Quality services, easy scheduling and a smooth experience.",
+        "Making it easier to plan, book and enjoy your appointments.",
+        "Reliable service, convenient booking and personal attention.",
+        "Find the right service and request an appointment with ease.",
+        "Your time matters. Booking your next appointment should be simple.",
+        "Professional services, organised around your schedule.",
+        "A convenient way to connect with the services you need.",
+        "Book with confidence and let us take care of the details."
+    ],
+    "portfolio": [
+        "A showcase of my skills, projects and professional journey.",
+        "Building thoughtful solutions through creativity and technology.",
+        "Explore my work, experience and the value I bring.",
+        "Creative thinking and practical skills, brought together.",
+        "Selected projects that reflect my passion and expertise.",
+        "Turning ideas into meaningful work and measurable results.",
+        "A closer look at what I do and how I approach every project.",
+        "Driven by curiosity, creativity and continuous improvement.",
+        "Explore the experience, skills and projects behind my work.",
+        "Thoughtful work. Real skills. A commitment to doing better."
+    ],
+    "agency": [
+        "We help ambitious brands turn ideas into meaningful results.",
+        "Creative strategy, thoughtful design and digital solutions.",
+        "Helping businesses grow through ideas that make an impact.",
+        "Your partner for creative thinking and smarter brand growth.",
+        "We build digital experiences that move businesses forward.",
+        "Strategy and creativity working together for your brand.",
+        "Practical solutions for brands ready for their next chapter.",
+        "From bold ideas to clear execution, we help make it happen.",
+        "Helping businesses connect with people and stand out.",
+        "Creative solutions shaped around your business goals."
+    ],
+    "restaurant": [
+        "Freshly prepared favourites, made for good moments.",
+        "Discover our menu and enjoy something delicious.",
+        "Good food, warm hospitality and moments worth sharing.",
+        "Bringing flavour and freshness to every table.",
+        "Your next favourite meal is waiting to be discovered.",
+        "Made with care, served with love and enjoyed together.",
+        "A welcoming place for great food and memorable experiences.",
+        "Explore delicious choices for every craving.",
+        "Quality ingredients and satisfying flavours, every day.",
+        "Come hungry. Leave happy."
+    ],
+    "real_estate": [
+        "Find spaces that fit your lifestyle and goals.",
+        "Explore properties and arrange a viewing with our team.",
+        "Helping you find the right place to call home.",
+        "Discover property opportunities with confidence.",
+        "Your next home or investment starts with the right choice.",
+        "Connecting people with spaces and opportunities.",
+        "Explore homes, land and commercial spaces in one place.",
+        "Making your property search clearer and easier.",
+        "Find a space that feels right for your next chapter.",
+        "Property solutions shaped around your needs."
+    ],
+    "education": [
+        "Practical learning for your next big step.",
+        "Build useful skills with flexible learning experiences.",
+        "Learn with purpose and prepare for new opportunities.",
+        "Knowledge and practical skills for a changing world.",
+        "Take the next step in your personal and professional growth.",
+        "Learn at your pace and put new skills into practice.",
+        "Learning experiences designed to help you move forward.",
+        "Unlock your potential through accessible education.",
+        "Build confidence, develop skills and achieve more.",
+        "Your journey to new knowledge and opportunities starts here."
+    ],
+    "events": [
+        "Discover experiences, connect with people and make memories.",
+        "Find your next event and reserve your interest.",
+        "Bringing people together for moments that matter.",
+        "Discover what's happening and be part of the experience.",
+        "Great experiences start with being in the right place.",
+        "Connect, celebrate and create memories with us.",
+        "Your place for exciting events and shared experiences.",
+        "Find events that inspire, entertain and bring people together.",
+        "Make room for new connections and unforgettable moments.",
+        "Be there when something memorable happens."
+    ],
+    "saas": [
+        "Simple digital tools designed to help you work smarter.",
+        "Explore features built around your workflow.",
+        "A better way to organise work and move ideas forward.",
+        "Powerful tools that make everyday tasks easier.",
+        "Helping teams save time and get more done.",
+        "Bring your workflow, tools and team into one place.",
+        "Less busywork. More focus on what matters.",
+        "Flexible technology designed for the way you work.",
+        "Make your processes simpler, clearer and more productive.",
+        "Smart digital solutions for modern teams and businesses."
+    ],
+    "fitness": [
+        "Personalised support for a stronger, healthier routine.",
+        "Find a plan that fits your goals and lifestyle.",
+        "Build strength, improve your wellbeing and keep moving.",
+        "Helping you make progress, one step at a time.",
+        "Training and support to help you become your strongest self.",
+        "Move with purpose and build habits that last.",
+        "Your fitness journey, supported every step of the way.",
+        "Feel stronger, move better and stay consistent.",
+        "Practical fitness support for real-life goals.",
+        "Start where you are. Keep improving. Feel the difference."
+    ],
+    "blog": [
+        "Ideas, stories and perspectives worth your time.",
+        "Explore fresh insights across topics that matter.",
+        "Curious minds, thoughtful stories and useful perspectives.",
+        "A place for ideas, conversations and discoveries.",
+        "Fresh perspectives on the things shaping our world.",
+        "Stories that inform, inspire and make you think.",
+        "Explore conversations and insights worth sharing.",
+        "Your regular dose of ideas, knowledge and inspiration.",
+        "Thoughtful content for curious readers.",
+        "Discover new viewpoints and stay in the conversation."
+    ],
+    "custom": [
+        "A digital experience designed around your idea.",
+        "Tell your story and help visitors take the next step.",
+        "A clear online home for your brand, project or community.",
+        "Built to introduce your idea and connect with your audience.",
+        "Bring your vision online with a website made for your goals.",
+        "A welcoming space to showcase what makes your idea unique.",
+        "Share what you do, what you offer and why it matters.",
+        "A digital platform shaped around your needs.",
+        "Make it easy for people to discover and connect with you.",
+        "Your idea deserves a clear and engaging online presence."
+    ]
 }
 
 ITEM_OPTIONS = {
