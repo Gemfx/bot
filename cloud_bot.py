@@ -202,6 +202,7 @@ async def lifespan(app: FastAPI):
         tg_app_global.add_handler(CommandHandler(["edit", "EDIT"], tg_edit))
         tg_app_global.add_handler(CallbackQueryHandler(tg_edit_callback, pattern=r"^edit(f)?:"))
         tg_app_global.add_handler(CallbackQueryHandler(tg_edit_preview_callback, pattern=r'^editpreview:'))
+        tg_app_global.add_handler(CallbackQueryHandler(tg_app_dashboard_callback, pattern="^appdash:"))
         tg_app_global.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, tg_edit_value))
 
         await tg_app_global.initialize()
@@ -1052,31 +1053,57 @@ async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def tg_myapps(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id if update.effective_user else None
-    if not is_telegram_owner(user_id):
-        return
-    projects = [p for p in load_saved_projects() if str(p.get("user_id")) == str(user_id)]
+    if not is_telegram_owner(user_id): return
+    projects = [p for p in load_saved_projects() if str(p.get('user_id')) == str(user_id)]
     if not projects:
-        await update.message.reply_text("No saved Mini-Apps found yet. Use /build to create one.")
-        return
-    base_url = os.getenv("RENDER_EXTERNAL_URL", "https://your-app-name.onrender.com").rstrip("/")
-    lines = ["📚 Your saved Mini-Apps", ""]
-    for index, project in enumerate(projects[-30:], start=max(1, len(projects) - 29)):
-        site_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(project.get("site_id", "")))
-        if not site_id:
-            continue
-        try:
-            await asyncio.to_thread(ensure_site_file_available, site_id)
-        except Exception as exc:
-            print(f"[!] Could not restore saved Mini-App {site_id}: {exc}")
-            continue
-        title = str(project.get("title", "Untitled"))[:80]
-        app_type = str(project.get("type", "app")).title()
-        lines.append(f"{index}. {title} ({app_type})\n{base_url}/apps/{site_id}")
-    if len(lines) == 2:
-        await update.message.reply_text("The project list was found, but its HTML files are missing from this server. Configure a Render persistent disk to keep projects across restarts and deployments.")
-        return
-    await update.message.reply_text("\n\n".join(lines))
+        await update.message.reply_text('No saved Mini-Apps found yet. Use /build to create one.'); return
+    keyboard = []
+    for project in reversed(projects[-30:]):
+        site_id = re.sub(r'[^a-zA-Z0-9_-]', '', str(project.get('site_id', '')))
+        if not site_id: continue
+        title = str(project.get('title', 'Untitled'))[:42]
+        kind = str(project.get('type', 'app')).title()[:18]
+        keyboard.append([InlineKeyboardButton(f'🌐 {title} · {kind}', callback_data=f'appdash:open:{site_id}')])
+        keyboard.append([InlineKeyboardButton('✏️ Edit', callback_data=f'appdash:edit:{site_id}'), InlineKeyboardButton('🗑 Delete', callback_data=f'appdash:confirm:{site_id}')])
+    await update.message.reply_text('📚 Your Mini-App dashboard\nChoose a website to open, edit, or delete:', reply_markup=InlineKeyboardMarkup(keyboard))
 
+async def tg_app_dashboard_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user_id = update.effective_user.id if update.effective_user else None
+    if not is_telegram_owner(user_id):
+        await query.answer('Not authorized.', show_alert=True); return
+    await query.answer()
+    parts = (query.data or '').split(':')
+    if len(parts) != 3: return
+    action, site_id = parts[1], parts[2]
+    if action == 'cancel':
+        await query.edit_message_text('Deletion cancelled. Send /myapps to return.'); return
+    projects = load_saved_projects()
+    project = next((p for p in projects if str(p.get('user_id')) == str(user_id) and p.get('site_id') == site_id), None)
+    if not re.fullmatch(r'app_[A-Za-z0-9_-]{1,100}', site_id) or not project:
+        await query.edit_message_text('Mini-App not found. Send /myapps to refresh.'); return
+    if action == 'open':
+        base = os.getenv('RENDER_EXTERNAL_URL', 'https://your-app-name.onrender.com').rstrip('/')
+        url = f'{base}/apps/{site_id}'
+        await query.edit_message_text(f"{str(project.get('title', 'Untitled'))[:100]}\n{url}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('Open Mini-App', web_app={'url': url})], [InlineKeyboardButton('Open in browser', url=url)]])); return
+    if action == 'edit':
+        context.user_data['pending_site_edit'] = {'site_id': site_id, 'title': project.get('title', 'Untitled')}
+        keyboard = [[InlineKeyboardButton('Website name', callback_data='editf:title'), InlineKeyboardButton('Description', callback_data='editf:desc')], [InlineKeyboardButton('Hero headline', callback_data='editf:headline'), InlineKeyboardButton('Top label', callback_data='editf:eyebrow')], [InlineKeyboardButton('Main button', callback_data='editf:primary_cta'), InlineKeyboardButton('Second button', callback_data='editf:secondary_cta')], [InlineKeyboardButton('Section heading', callback_data='editf:section_title'), InlineKeyboardButton('Section subtitle', callback_data='editf:section_subtitle')], [InlineKeyboardButton('About heading', callback_data='editf:about_title'), InlineKeyboardButton('About text', callback_data='editf:about_text')], [InlineKeyboardButton('Listings', callback_data='editf:items'), InlineKeyboardButton('Photos / images', callback_data='editf:images')], [InlineKeyboardButton('Theme colour', callback_data='editf:color')]]
+        await query.edit_message_text('Choose what to update:', reply_markup=InlineKeyboardMarkup(keyboard)); return
+    if action == 'confirm':
+        buttons = [[InlineKeyboardButton('Yes, delete permanently', callback_data=f'appdash:delete:{site_id}'), InlineKeyboardButton('Cancel', callback_data=f'appdash:cancel:{site_id}')]]
+        await query.edit_message_text('Delete this Mini-App permanently? This cannot be undone.', reply_markup=InlineKeyboardMarkup(buttons)); return
+    if action == 'delete':
+        try:
+            if supabase_storage_configured(): await asyncio.to_thread(supabase_storage_request, 'DELETE', f'sites/{site_id}.html')
+            projects = [p for p in projects if not (str(p.get('user_id')) == str(user_id) and p.get('site_id') == site_id)]
+            await asyncio.to_thread(save_saved_projects, projects)
+            local = os.path.join(GENERATED_SITES_DIR, f'{site_id}.html')
+            if os.path.exists(local): os.remove(local)
+            await query.edit_message_text('Mini-App deleted. Send /myapps to refresh.')
+        except Exception as exc:
+            print(f'[!] Could not delete Mini-App {site_id}: {exc}')
+            await query.edit_message_text('Deletion failed. Your saved Mini-App has been kept.')
 
 async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
