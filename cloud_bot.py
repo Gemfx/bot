@@ -498,7 +498,7 @@ def build_site_robots(site_id: str, base_url: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id):
         raise HTTPException(status_code=404, detail="Generated Web App not found.")
     sitemap_url = f"{base_url.rstrip('/')}/apps/{site_id}/sitemap.xml"
-    return f"User-agent: *\\nAllow: /apps/{site_id}\\nSitemap: {sitemap_url}\\n"
+    return f"User-agent: *\nAllow: /apps/{site_id}\nSitemap: {sitemap_url}\n"
 
 
 @api_app.get("/apps/{site_id}/sitemap.xml")
