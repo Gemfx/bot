@@ -513,7 +513,8 @@ class StorageReliabilityTests(unittest.TestCase):
                 cloud_bot.upload_site_to_supabase("app_test123", "<html>new</html>")
 
     def test_missing_local_site_is_restored_atomically_from_storage(self):
-        import os        import tempfile
+        import os
+        import tempfile
 
         with tempfile.TemporaryDirectory() as folder:
             old_dir = cloud_bot.GENERATED_SITES_DIR
