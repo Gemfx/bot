@@ -71,9 +71,23 @@ def supabase_storage_request(method: str, object_path: str, **kwargs):
     if not SUPABASE_SERVICE_ROLE_KEY.startswith("sb_secret_"):
         headers["Authorization"] = f"Bearer {SUPABASE_SERVICE_ROLE_KEY}"
     headers.update(kwargs.pop("headers", {}))
-    response = requests.request(method, url, headers=headers, timeout=30, **kwargs)
-    response.raise_for_status()
-    return response
+    # Retry transient network errors and Supabase throttling/server failures.
+    last_error = None
+    for attempt in range(3):
+        try:
+            response = requests.request(method, url, headers=headers, timeout=30, **kwargs)
+            if response.status_code == 429 or response.status_code >= 500:
+                response.raise_for_status()
+            response.raise_for_status()
+            return response
+        except requests.RequestException as exc:
+            last_error = exc
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            if status_code is not None and status_code != 429 and status_code < 500:
+                raise
+            if attempt < 2:
+                time.sleep(0.8 * (2 ** attempt))
+    raise RuntimeError(f"Supabase Storage request failed after 3 attempts: {last_error}") from last_error
 
 
 def upload_site_to_supabase(site_id: str, html_code: str) -> None:
@@ -100,12 +114,22 @@ def download_site_from_supabase(site_id: str) -> str:
 
 
 def ensure_site_file_available(site_id: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id):
+        raise ValueError("Invalid Mini-App site ID.")
     file_path = os.path.join(GENERATED_SITES_DIR, f"{site_id}.html")
     if os.path.exists(file_path):
         return file_path
     html_code = download_site_from_supabase(site_id)
-    with open(file_path, "w", encoding="utf-8") as handle:
-        handle.write(html_code)
+    temp_path = file_path + ".restore.tmp"
+    try:
+        with open(temp_path, "w", encoding="utf-8") as handle:
+            handle.write(html_code)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, file_path)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
     return file_path
 
 
