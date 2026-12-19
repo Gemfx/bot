@@ -376,6 +376,11 @@ def render_site_page(html_code: str, site_id: str, page_slug: str, canonical_url
     escaped_title = html_lib.escape(page_title, quote=True)
     escaped_description = html_lib.escape(page_description, quote=True)
     escaped_canonical = html_lib.escape(canonical_url, quote=True)
+    hero_image_match = re.search(r"""<img\s+class=["']hero-photo["'][^>]*?src=["']([^"']+)["']""", html_code, flags=re.IGNORECASE)
+    hero_image_url = html_lib.unescape(hero_image_match.group(1)).strip() if hero_image_match else ""
+    if not re.match(r"^https://", hero_image_url, flags=re.IGNORECASE):
+        hero_image_url = ""
+    escaped_hero_image = html_lib.escape(hero_image_url, quote=True)
     html_code = re.sub(r"<title>.*?</title>", f"<title>{escaped_title}</title>", html_code, count=1, flags=re.IGNORECASE | re.DOTALL)
     html_code = re.sub(
         r"""<meta\s+name=[\"']description[\"']\s+content=[\"'].*?[\"']\s*/?>""",
@@ -396,8 +401,11 @@ def render_site_page(html_code: str, site_id: str, page_slug: str, canonical_url
         + f'<meta property="og:title" content="{escaped_title}">'
         + f'<meta property="og:description" content="{escaped_description}">'
         + (f'<meta property="og:url" content="{escaped_canonical}">' if canonical_url else "")
+        + (f'<meta property="og:image" content="{escaped_hero_image}">' if escaped_hero_image else "")
+        + f'<meta name="twitter:card" content="{"summary_large_image" if escaped_hero_image else "summary"}">'
         + f'<meta name="twitter:title" content="{escaped_title}">'
         + f'<meta name="twitter:description" content="{escaped_description}">'
+        + (f'<meta name="twitter:image" content="{escaped_hero_image}">' if escaped_hero_image else "")
         + f'<script type="application/ld+json">{page_schema}</script>'
     )
     html_code = re.sub(r"</head>", seo_tags + "</head>", html_code, count=1, flags=re.IGNORECASE)
