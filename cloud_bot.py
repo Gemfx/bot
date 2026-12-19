@@ -349,10 +349,58 @@ async def generated_site_image(site_id: str):
 SITE_PAGE_SLUGS = frozenset({"home", "services", "about", "contact"})
 
 
-def render_site_page(html_code: str, site_id: str, page_slug: str) -> str:
-    """Render a page-specific view while keeping shared site scripts and interactions intact."""
+def render_site_page(html_code: str, site_id: str, page_slug: str, canonical_url: str = "") -> str:
+    """Render a page-specific view and page-level search metadata."""
     if page_slug not in SITE_PAGE_SLUGS:
         raise ValueError("Unsupported website page.")
+
+    title_match = re.search(r"<title>(.*?)</title>", html_code, flags=re.IGNORECASE | re.DOTALL)
+    site_title = html_lib.unescape(title_match.group(1)).strip() if title_match else "Website"
+    description_match = re.search(
+        r'<meta\\s+name=["']description["']\\s+content=["'](.*?)["']',
+        html_code,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    site_description = html_lib.unescape(description_match.group(1)).strip() if description_match else ""
+    page_meta = {
+        "home": ("", site_description or f"Welcome to {site_title}."),
+        "services": ("Services", f"Explore the services offered by {site_title}. {site_description}"),
+        "about": ("About", f"Learn more about {site_title}, our story and what we do. {site_description}"),
+        "contact": ("Contact", f"Get in touch with {site_title}. {site_description}"),
+    }
+    page_label, page_description = page_meta[page_slug]
+    page_title = f"{page_label} | {site_title}" if page_label else site_title
+    page_title = page_title[:160]
+    page_description = page_description[:300]
+    escaped_title = html_lib.escape(page_title, quote=True)
+    escaped_description = html_lib.escape(page_description, quote=True)
+    escaped_canonical = html_lib.escape(canonical_url, quote=True)
+    html_code = re.sub(r"<title>.*?</title>", f"<title>{escaped_title}</title>", html_code, count=1, flags=re.IGNORECASE | re.DOTALL)
+    html_code = re.sub(
+        r'<meta\\s+name=["']description["']\\s+content=["'].*?["']\\s*/?>',
+        f'<meta name="description" content="{escaped_description}">',
+        html_code,
+        count=1,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    page_schema = json.dumps({
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        "name": page_title,
+        "description": page_description,
+        **({"url": canonical_url} if canonical_url else {}),
+    }, ensure_ascii=False).replace("<", "\\u003c")
+    seo_tags = (
+        (f'<link rel="canonical" href="{escaped_canonical}">' if canonical_url else "")
+        + f'<meta property="og:title" content="{escaped_title}">'
+        + f'<meta property="og:description" content="{escaped_description}">'
+        + (f'<meta property="og:url" content="{escaped_canonical}">' if canonical_url else "")
+        + f'<meta name="twitter:title" content="{escaped_title}">'
+        + f'<meta name="twitter:description" content="{escaped_description}">'
+        + f'<script type="application/ld+json">{page_schema}</script>'
+    )
+    html_code = re.sub(r"</head>", seo_tags + "</head>", html_code, count=1, flags=re.IGNORECASE)
+
     page_css = """
 #contact-page{display:none}
 body[data-current-page="home"] #offerings,body[data-current-page="home"] #about,body[data-current-page="home"] footer{display:none}
@@ -404,17 +452,19 @@ async def get_generated_site_html(site_id: str) -> str:
 
 
 @api_app.get("/apps/{site_id}", response_class=HTMLResponse)
-async def serve_generated_app(site_id: str):
+async def serve_generated_app(site_id: str, request: Request):
     html_code = await get_generated_site_html(site_id)
-    return HTMLResponse(render_site_page(html_code, site_id, "home"))
+    canonical_url = str(request.url).split("?", 1)[0]
+    return HTMLResponse(render_site_page(html_code, site_id, "home", canonical_url))
 
 
 @api_app.get("/apps/{site_id}/{page_slug}", response_class=HTMLResponse)
-async def serve_generated_app_page(site_id: str, page_slug: str):
+async def serve_generated_app_page(site_id: str, page_slug: str, request: Request):
     if page_slug not in SITE_PAGE_SLUGS:
         raise HTTPException(status_code=404, detail="Website page not found.")
     html_code = await get_generated_site_html(site_id)
-    return HTMLResponse(render_site_page(html_code, site_id, page_slug))
+    canonical_url = str(request.url).split("?", 1)[0]
+    return HTMLResponse(render_site_page(html_code, site_id, page_slug, canonical_url))
 
 def get_active_edit_preview(token: str):
     draft = EDIT_PREVIEW_DRAFTS.get(token)
