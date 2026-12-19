@@ -22,5 +22,7 @@ jobs:
           pip install -r requirements.txt
       - name: Compile bot modules
         run: python -m py_compile bot_core.py cloud_bot.py local_agent.py
+      - name: Run Mini-App safety regression tests
+        run: python -m unittest discover -s tests -v
       - name: Verify Discord worker imports
         run: python -c "import bot_core; assert bot_core.discord_bot is not None; print('Discord worker imports successfully')"
