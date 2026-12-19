@@ -396,6 +396,17 @@ def render_site_page(html_code: str, site_id: str, page_slug: str, canonical_url
         "description": page_description,
         **({"url": canonical_url} if canonical_url else {}),
     }, ensure_ascii=False).replace("<", "\\u003c")
+    breadcrumb_labels = {"home": "Home", "services": "Services", "about": "About", "contact": "Contact"}
+    breadcrumb_items = [
+        {"@type": "ListItem", "position": 1, "name": "Home", **({"item": f"{canonical_url.rsplit('/', 1)[0]}/home"} if canonical_url else {})}
+    ]
+    if page_slug != "home":
+        breadcrumb_items.append({"@type": "ListItem", "position": 2, "name": breadcrumb_labels[page_slug], **({"item": canonical_url} if canonical_url else {})})
+    breadcrumb_schema = json.dumps({
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": breadcrumb_items,
+    }, ensure_ascii=False).replace("<", "\\u003c")
     seo_tags = (
         (f'<link rel="canonical" href="{escaped_canonical}">' if canonical_url else "")
         + f'<meta property="og:title" content="{escaped_title}">'
@@ -407,11 +418,17 @@ def render_site_page(html_code: str, site_id: str, page_slug: str, canonical_url
         + f'<meta name="twitter:description" content="{escaped_description}">'
         + (f'<meta name="twitter:image" content="{escaped_hero_image}">' if escaped_hero_image else "")
         + f'<script type="application/ld+json">{page_schema}</script>'
+        + f'<script type="application/ld+json">{breadcrumb_schema}</script>'
     )
     html_code = re.sub(r"</head>", seo_tags + "</head>", html_code, count=1, flags=re.IGNORECASE)
 
     page_css = """
 #contact-page{display:none}
+.page-breadcrumb{padding:12px clamp(20px,6vw,90px);font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
+.page-breadcrumb a{color:inherit;text-decoration:none}
+.page-breadcrumb a:hover{text-decoration:underline}
+.page-breadcrumb [aria-current="page"]{color:var(--ink);font-weight:700}
+body[data-current-page="home"] .page-breadcrumb{display:none}
 body[data-current-page="home"] #offerings,body[data-current-page="home"] #about,body[data-current-page="home"] footer{display:none}
 body[data-current-page="services"] #home>.hero,body[data-current-page="services"] #home>.trust,body[data-current-page="services"] #about,body[data-current-page="services"] footer{display:none}
 body[data-current-page="about"] #home>.hero,body[data-current-page="about"] #home>.trust,body[data-current-page="about"] #offerings,body[data-current-page="about"] footer{display:none}
@@ -420,6 +437,12 @@ body[data-current-page="contact"] #contact-page{display:block}
 """
     html_code = re.sub(r"<body(?=[\s>])", f'<body data-site-id="{site_id}" data-current-page="{page_slug}" ', html_code, count=1)
     html_code = html_code.replace("</style>", page_css + "</style>", 1)
+    breadcrumb_html = (
+        f'<nav class="page-breadcrumb" aria-label="Breadcrumb"><a href="/apps/{site_id}/home">Home</a>'
+        + (f' / <span aria-current="page">{html_lib.escape(breadcrumb_labels[page_slug])}</span>' if page_slug != "home" else "")
+        + '</nav>'
+    )
+    html_code = html_code.replace('<main id="home">', breadcrumb_html + '<main id="home">', 1)
     base = f"/apps/{site_id}"
     nav_links = (
         f'<a href="{base}/home">Home</a>'
