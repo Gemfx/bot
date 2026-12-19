@@ -45,6 +45,7 @@ MINING_BOT_USERNAMES = [b.strip() for b in os.getenv("MINING_BOT_USERNAME", "@Ul
 
 STATUS_COMMAND = "/claim"
 MINING_STATUS_STORE = {}
+EDIT_PREVIEW_DRAFTS = {}
 GENERATED_SITES_DIR = os.getenv("GENERATED_SITES_DIR", "generated_sites")
 os.makedirs(GENERATED_SITES_DIR, exist_ok=True)
 PROJECTS_INDEX_PATH = os.path.join(GENERATED_SITES_DIR, "projects.json")
@@ -199,6 +200,7 @@ async def lifespan(app: FastAPI):
         tg_app_global.add_handler(CommandHandler(["myapps", "MYAPPS"], tg_myapps))
         tg_app_global.add_handler(CommandHandler(["edit", "EDIT"], tg_edit))
         tg_app_global.add_handler(CallbackQueryHandler(tg_edit_callback, pattern=r"^edit(f)?:"))
+        tg_app_global.add_handler(CallbackQueryHandler(tg_edit_preview_callback, pattern=r'^editpreview:'))
         tg_app_global.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, tg_edit_value))
 
         await tg_app_global.initialize()
@@ -281,6 +283,15 @@ async def serve_generated_app(site_id: str):
     except Exception as exc:
         print(f"[!] Could not restore Mini-App {safe_id} from Supabase: {exc}")
         raise HTTPException(status_code=404, detail="Generated Web App not found in local storage or Supabase.")
+
+@api_app.get("/preview/{token}", response_class=HTMLResponse)
+async def serve_edit_preview(token: str):
+    draft = EDIT_PREVIEW_DRAFTS.get(token)
+    if not draft or draft.get("expires_at", 0) < time.time():
+        EDIT_PREVIEW_DRAFTS.pop(token, None)
+        raise HTTPException(status_code=404, detail="This preview has expired. Please create a new preview from /edit.")
+    return HTMLResponse(draft["html"])
+
 
 @api_app.get("/api/mining-status")
 async def get_mining_status():
@@ -820,8 +831,7 @@ def save_saved_projects(projects: list) -> None:
 
 async def tg_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
     pending = context.user_data.get('pending_site_edit')
-    if not pending or not update.message:
-        return
+    if not pending or not update.message: return
     user_id = update.effective_user.id if update.effective_user else None
     if not is_telegram_owner(user_id):
         context.user_data.pop('pending_site_edit', None); return
@@ -853,22 +863,48 @@ async def tg_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif field == 'desc': data['desc'] = value
     elif field == 'items': data['items'] = items
     elif field == 'color': data['theme_hex'] = value; data['theme'] = 'custom'
-    status = await update.message.reply_text('Updating your saved Mini-App...')
+    html_code = render_interactive_webapp(data)
+    token = uuid.uuid4().hex
+    EDIT_PREVIEW_DRAFTS[token] = {'html': html_code, 'data': data, 'site_id': site_id, 'user_id': int(user_id), 'expires_at': time.time() + 900}
+    base_url = os.getenv('RENDER_EXTERNAL_URL', 'https://your-app-name.onrender.com').rstrip('/')
+    preview_url = f'{base_url}/preview/{token}'
+    keyboard = [[InlineKeyboardButton('👀 Open preview', url=preview_url)], [InlineKeyboardButton('✅ Save changes', callback_data=f'editpreview:save:{token}')], [InlineKeyboardButton('Discard changes', callback_data=f'editpreview:discard:{token}')]]
+    await update.message.reply_text('Your preview is ready. Open it to review the website. The saved website has not changed yet. This preview expires in 15 minutes.', reply_markup=InlineKeyboardMarkup(keyboard))
+    context.user_data.pop('pending_site_edit', None)
+
+async def tg_edit_preview_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user_id = query.from_user.id if query and query.from_user else None
+    if not is_telegram_owner(user_id):
+        await query.answer('Not authorized.', show_alert=True); return
+    parts = query.data.split(':')
+    if len(parts) != 3 or parts[1] not in ('save', 'discard'):
+        await query.answer('Invalid preview action.', show_alert=True); return
+    token = parts[2]; draft = EDIT_PREVIEW_DRAFTS.get(token)
+    if not draft or draft.get('expires_at', 0) < time.time():
+        EDIT_PREVIEW_DRAFTS.pop(token, None); await query.answer('Preview expired. Please create a new one.', show_alert=True); return
+    if str(draft.get('user_id')) != str(user_id):
+        await query.answer('Not authorized.', show_alert=True); return
+    if parts[1] == 'discard':
+        EDIT_PREVIEW_DRAFTS.pop(token, None); await query.answer('Changes discarded.')
+        await query.edit_message_text('Preview discarded. Your saved website was not changed.'); return
+    await query.answer('Saving your changes...')
+    project_list = load_saved_projects()
+    project = next((p for p in project_list if str(p.get('user_id')) == str(user_id) and p.get('site_id') == draft['site_id']), None)
+    if not project:
+        EDIT_PREVIEW_DRAFTS.pop(token, None); await query.edit_message_text('Saved Mini-App not found. Nothing was changed.'); return
     try:
-        html_code = render_interactive_webapp(data)
-        await asyncio.to_thread(upload_site_to_supabase, site_id, html_code)
-        with open(os.path.join(GENERATED_SITES_DIR, f'{site_id}.html'), 'w', encoding='utf-8') as handle: handle.write(html_code)
-        project['title'] = str(data.get('title', 'Untitled'))[:100]; project['type'] = str(data.get('type', 'store'))[:30]; project['build_data'] = data; project['updated_at'] = int(time.time())
-        all_projects = load_saved_projects()
-        for i, item in enumerate(all_projects):
-            if item.get('site_id') == site_id and str(item.get('user_id')) == str(user_id): all_projects[i] = project; break
-        save_saved_projects(all_projects)
-        live_url = os.getenv('RENDER_EXTERNAL_URL', 'https://your-app-name.onrender.com').rstrip('/') + f'/apps/{site_id}'
-        await status.edit_text(f"{project['title']} updated successfully. Your website link is unchanged:\n{live_url}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('Open updated Mini-App', web_app={'url': live_url})], [InlineKeyboardButton('Open in browser', url=live_url)]]))
-        context.user_data.pop('pending_site_edit', None)
+        await asyncio.to_thread(upload_site_to_supabase, draft['site_id'], draft['html'])
+        with open(os.path.join(GENERATED_SITES_DIR, f"{draft['site_id']}.html"), 'w', encoding='utf-8') as handle: handle.write(draft['html'])
+        project['title'] = str(draft['data'].get('title', 'Untitled'))[:100]; project['type'] = str(draft['data'].get('type', 'store'))[:30]
+        project['build_data'] = draft['data']; project['updated_at'] = int(time.time())
+        save_saved_projects(project_list)
+        EDIT_PREVIEW_DRAFTS.pop(token, None)
+        live_url = os.getenv('RENDER_EXTERNAL_URL', 'https://your-app-name.onrender.com').rstrip('/') + f"/apps/{draft['site_id']}"
+        await query.edit_message_text(f"Changes saved successfully. Your existing website URL is unchanged:\n{live_url}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('Open updated Mini-App', web_app={'url': live_url})], [InlineKeyboardButton('Open in browser', url=live_url)]]))
     except Exception as exc:
-        print(f'[!] Mini-App update failed for {site_id}: {exc}')
-        await status.edit_text('Update failed. Your previous saved website has been kept. You can retry from /edit.')
+        print(f"[!] Mini-App preview save failed for {draft['site_id']}: {exc}")
+        await query.edit_message_text('Could not save the changes. Your previous saved website has been kept. You can try saving again from this preview.')
 
 async def tg_edit_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
