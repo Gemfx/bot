@@ -138,6 +138,20 @@ def upload_site_to_supabase(site_id: str, html_code: str) -> None:
         raise RuntimeError(f"Supabase verification failed for Mini-App {site_id}.")
 
 
+def cleanup_site_image(site_id: str) -> None:
+    """Best-effort removal of an optional image that could not be published."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", str(site_id)):
+        raise ValueError("Invalid Mini-App site ID.")
+    try:
+        supabase_storage_request("DELETE", f"sites/{site_id}.jpg")
+    except requests.RequestException as exc:
+        status_code = getattr(getattr(exc, "response", None), "status_code", None)
+        if status_code != 404:
+            print(f"[!] Could not clean up unpublished site image: {type(exc).__name__}")
+    except Exception as exc:
+        print(f"[!] Could not clean up unpublished site image: {type(exc).__name__}")
+
+
 def cleanup_failed_site_build(site_id: str) -> None:
     """Best-effort removal of cloud and local artifacts from an unpublished build."""
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", str(site_id)):
@@ -2317,7 +2331,8 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     raise RuntimeError("A public HTTPS service URL is unavailable for generated images.")
                 build_data["images"] = [f"{asset_base_url}/assets/{site_id}.jpg"]
             except Exception as image_error:
-                # Image generation is optional: storage/provider issues must not block a website build.
+                # Remove a partially uploaded image before continuing with category fallback.
+                await asyncio.to_thread(cleanup_site_image, site_id)
                 build_data.pop("images", None)
                 print(f"[!] Generated website image could not be published; using category fallback: {type(image_error).__name__}")
         html_code = render_interactive_webapp(build_data)
