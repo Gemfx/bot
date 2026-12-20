@@ -483,6 +483,22 @@ async def get_generated_site_html(site_id: str) -> str:
         raise HTTPException(status_code=404, detail="Generated Web App not found in local storage or Supabase.")
 
 
+def get_public_site_base_url() -> str:
+    """Return the configured public HTTPS origin, never a client-supplied Host value."""
+    configured_url = os.getenv("RENDER_EXTERNAL_URL", "").strip()
+    parsed = urlparse(configured_url)
+    if (
+        parsed.scheme.lower() != "https"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        return ""
+    return f"https://{parsed.netloc}"
+
+
 def build_site_sitemap(site_id: str, base_url: str) -> str:
     """Build a sitemap for all supported public pages of a generated website."""
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id):
@@ -504,13 +520,19 @@ def build_site_robots(site_id: str, base_url: str) -> str:
 @api_app.get("/apps/{site_id}/sitemap.xml")
 async def serve_generated_site_sitemap(site_id: str, request: Request):
     await get_generated_site_html(site_id)
-    return Response(build_site_sitemap(site_id, str(request.base_url)), media_type="application/xml")
+    public_base_url = get_public_site_base_url()
+    if not public_base_url:
+        raise HTTPException(status_code=503, detail="Public website URL is not configured.")
+    return Response(build_site_sitemap(site_id, public_base_url), media_type="application/xml")
 
 
 @api_app.get("/apps/{site_id}/robots.txt")
 async def serve_generated_site_robots(site_id: str, request: Request):
     await get_generated_site_html(site_id)
-    return Response(build_site_robots(site_id, str(request.base_url)), media_type="text/plain")
+    public_base_url = get_public_site_base_url()
+    if not public_base_url:
+        raise HTTPException(status_code=503, detail="Public website URL is not configured.")
+    return Response(build_site_robots(site_id, public_base_url), media_type="text/plain")
 
 
 def generated_site_response(html_code: str) -> HTMLResponse:
@@ -525,7 +547,8 @@ def generated_site_response(html_code: str) -> HTMLResponse:
 @api_app.get("/apps/{site_id}", response_class=HTMLResponse)
 async def serve_generated_app(site_id: str, request: Request = None):
     html_code = await get_generated_site_html(site_id)
-    canonical_url = str(request.url).split("?", 1)[0] if request else ""
+    public_base_url = get_public_site_base_url()
+    canonical_url = f"{public_base_url}/apps/{site_id}" if public_base_url else ""
     return generated_site_response(render_site_page(html_code, site_id, "home", canonical_url))
 
 
@@ -534,7 +557,8 @@ async def serve_generated_app_page(site_id: str, page_slug: str, request: Reques
     if page_slug not in SITE_PAGE_SLUGS:
         raise HTTPException(status_code=404, detail="Website page not found.")
     html_code = await get_generated_site_html(site_id)
-    canonical_url = str(request.url).split("?", 1)[0] if request else ""
+    public_base_url = get_public_site_base_url()
+    canonical_url = f"{public_base_url}/apps/{site_id}/{page_slug}" if public_base_url else ""
     return generated_site_response(render_site_page(html_code, site_id, page_slug, canonical_url))
 
 def get_active_edit_preview(token: str):
