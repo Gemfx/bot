@@ -567,6 +567,33 @@ class WebsiteRequestEndpointTests(unittest.IsolatedAsyncioTestCase):
 
 
 
+class FailedBuildCleanupTests(unittest.TestCase):
+    def test_cleanup_removes_cloud_html_and_image_and_local_file(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            site_id = "app_cleanup01"
+            local_file = Path(temp_dir) / f"{site_id}.html"
+            local_file.write_text("<html>partial</html>", encoding="utf-8")
+            with (
+                patch.object(cloud_bot, "GENERATED_SITES_DIR", temp_dir),
+                patch.object(cloud_bot, "supabase_storage_request") as storage,
+            ):
+                cloud_bot.cleanup_failed_site_build(site_id)
+            self.assertFalse(local_file.exists())
+            self.assertEqual(
+                [call.args[:2] for call in storage.call_args_list],
+                [("DELETE", f"sites/{site_id}.html"), ("DELETE", f"sites/{site_id}.jpg")],
+            )
+
+    def test_cleanup_rejects_invalid_site_id_before_storage_access(self):
+        with patch.object(cloud_bot, "supabase_storage_request") as storage:
+            with self.assertRaises(ValueError):
+                cloud_bot.cleanup_failed_site_build("../invalid")
+            storage.assert_not_called()
+
+
 class StorageReliabilityTests(unittest.TestCase):
     def test_site_upload_verifies_the_saved_html(self):
         with patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \
