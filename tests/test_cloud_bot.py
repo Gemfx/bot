@@ -833,3 +833,43 @@ class ContactValidationTests(unittest.IsolatedAsyncioTestCase):
                     _request_from_ip("203.0.113.88"),
                 )
         self.assertEqual(raised.exception.status_code, 400)
+
+
+class PublicWebsiteOriginTests(unittest.IsolatedAsyncioTestCase):
+    def test_public_origin_requires_configured_https_url(self):
+        with patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": "https://sites.example.com/"}, clear=False):
+            self.assertEqual(cloud_bot.get_public_site_base_url(), "https://sites.example.com")
+        with patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": "http://attacker.example"}, clear=False):
+            self.assertEqual(cloud_bot.get_public_site_base_url(), "")
+        with patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": "https://user:pass@example.com"}, clear=False):
+            self.assertEqual(cloud_bot.get_public_site_base_url(), "")
+
+    async def test_sitemap_uses_configured_origin_not_request_host(self):
+        from unittest.mock import AsyncMock
+        request = _request_from_ip()
+        request.scope["server"] = ("attacker.example", 80)
+        with patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": "https://trusted.example"}, clear=False), \\
+             patch.object(cloud_bot, "get_generated_site_html", new=AsyncMock(return_value="<html></html>")):
+            response = await cloud_bot.serve_generated_site_sitemap("app_safe123", request)
+        self.assertIn("https://trusted.example/apps/app_safe123", response.body.decode())
+        self.assertNotIn("attacker.example", response.body.decode())
+
+    async def test_page_canonical_url_uses_configured_origin_not_request_host(self):
+        from unittest.mock import AsyncMock
+        request = _request_from_ip()
+        request.scope["server"] = ("attacker.example", 80)
+        with patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": "https://trusted.example"}, clear=False), \\
+             patch.object(cloud_bot, "get_generated_site_html", new=AsyncMock(return_value="<html><head><title>Demo</title></head><body><main id=\\"home\\"></main></body></html>")):
+            response = await cloud_bot.serve_generated_app_page("app_safe123", "services", request)
+        body = response.body.decode()
+        self.assertIn('rel="canonical" href="https://trusted.example/apps/app_safe123/services"', body)
+        self.assertNotIn("attacker.example", body)
+
+    async def test_sitemap_fails_closed_when_public_origin_is_missing(self):
+        from unittest.mock import AsyncMock
+        request = _request_from_ip()
+        with patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": ""}, clear=False), \\
+             patch.object(cloud_bot, "get_generated_site_html", new=AsyncMock(return_value="<html></html>")):
+            with self.assertRaises(cloud_bot.HTTPException) as raised:
+                await cloud_bot.serve_generated_site_sitemap("app_safe123", request)
+        self.assertEqual(raised.exception.status_code, 503)
