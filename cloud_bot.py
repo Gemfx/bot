@@ -450,8 +450,9 @@ def render_site_page(html_code: str, site_id: str, page_slug: str, canonical_url
         **({"url": canonical_url} if canonical_url else {}),
     }, ensure_ascii=False).replace("<", "\\u003c")
     breadcrumb_labels = {"home": "Home", "services": "Services", "about": "About", "contact": "Contact"}
+    home_canonical_url = (canonical_url.rsplit("/", 1)[0] if page_slug != "home" else canonical_url) if canonical_url else ""
     breadcrumb_items = [
-        {"@type": "ListItem", "position": 1, "name": "Home", **({"item": f"{canonical_url.rsplit('/', 1)[0]}/home"} if canonical_url else {})}
+        {"@type": "ListItem", "position": 1, "name": "Home", **({"item": home_canonical_url} if home_canonical_url else {})}
     ]
     if page_slug != "home":
         breadcrumb_items.append({"@type": "ListItem", "position": 2, "name": breadcrumb_labels[page_slug], **({"item": canonical_url} if canonical_url else {})})
@@ -491,14 +492,14 @@ body[data-current-page="contact"] #contact-page{display:block}
     html_code = re.sub(r"<body(?=[\s>])", f'<body data-site-id="{site_id}" data-current-page="{page_slug}" ', html_code, count=1)
     html_code = html_code.replace("</style>", page_css + "</style>", 1)
     breadcrumb_html = (
-        f'<nav class="page-breadcrumb" aria-label="Breadcrumb"><a href="/apps/{site_id}/home">Home</a>'
+        f'<nav class="page-breadcrumb" aria-label="Breadcrumb"><a href="/apps/{site_id}">Home</a>'
         + (f' / <span aria-current="page">{html_lib.escape(breadcrumb_labels[page_slug])}</span>' if page_slug != "home" else "")
         + '</nav>'
     )
     html_code = html_code.replace('<main id="home">', breadcrumb_html + '<main id="home">', 1)
     base = f"/apps/{site_id}"
     nav_links = (
-        f'<a href="{base}/home">Home</a>'
+        f'<a href="{base}">Home</a>'
         f'<a href="{base}/services">Services</a>'
         f'<a href="{base}/about">About</a>'
         f'<a href="{base}/contact">Contact</a>'
@@ -611,7 +612,7 @@ async def serve_generated_app_page(site_id: str, page_slug: str, request: Reques
         raise HTTPException(status_code=404, detail="Website page not found.")
     html_code = await get_generated_site_html(site_id)
     public_base_url = get_public_site_base_url()
-    canonical_url = f"{public_base_url}/apps/{site_id}/{page_slug}" if public_base_url else ""
+    canonical_url = (f"{public_base_url}/apps/{site_id}" if page_slug == "home" else f"{public_base_url}/apps/{site_id}/{page_slug}") if public_base_url else ""
     return generated_site_response(render_site_page(html_code, site_id, page_slug, canonical_url))
 
 def get_active_edit_preview(token: str):
