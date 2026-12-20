@@ -138,6 +138,27 @@ def upload_site_to_supabase(site_id: str, html_code: str) -> None:
         raise RuntimeError(f"Supabase verification failed for Mini-App {site_id}.")
 
 
+def cleanup_failed_site_build(site_id: str) -> None:
+    """Best-effort removal of cloud and local artifacts from an unpublished build."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", str(site_id)):
+        raise ValueError("Invalid Mini-App site ID.")
+    for object_path in (f"sites/{site_id}.html", f"sites/{site_id}.jpg"):
+        try:
+            supabase_storage_request("DELETE", object_path)
+        except requests.RequestException as exc:
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            if status_code != 404:
+                print(f"[!] Could not clean up unpublished site object {object_path}: {type(exc).__name__}")
+        except Exception as exc:
+            print(f"[!] Could not clean up unpublished site object {object_path}: {type(exc).__name__}")
+    local_path = os.path.join(GENERATED_SITES_DIR, f"{site_id}.html")
+    try:
+        if os.path.exists(local_path):
+            os.remove(local_path)
+    except OSError as exc:
+        print(f"[!] Could not remove unpublished local site file: {type(exc).__name__}")
+
+
 def download_site_from_supabase(site_id: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id):
         raise ValueError("Invalid Mini-App site ID.")
@@ -2266,6 +2287,9 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "⚡ Building and deploying your custom Mini-App...",
         reply_markup=ReplyKeyboardRemove()
     )
+    site_id = None
+    project_saved = False
+    user_id = update.effective_user.id
     try:
         site_id = f"app_{uuid.uuid4().hex[:8]}"
         generated_image = await asyncio.to_thread(
@@ -2299,12 +2323,6 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
         html_code = render_interactive_webapp(build_data)
         await asyncio.to_thread(upload_site_to_supabase, site_id, html_code)
         await asyncio.to_thread(write_site_file_atomic, site_id, html_code)
-        user_id = update.effective_user.id
-        USER_WEB_PROJECTS.setdefault(user_id, []).append({
-            "site_id": site_id,
-            "title": build_data.get("title", "Untitled"),
-            "type": build_data.get("type", "store")
-        })
         projects = load_saved_projects()
         projects.append({
             "site_id": site_id,
@@ -2315,7 +2333,15 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
             "created_at": int(time.time())
         })
         save_saved_projects(projects)
-        base_url = os.getenv("RENDER_EXTERNAL_URL", "https://your-app-name.onrender.com").rstrip("/")
+        project_saved = True
+        USER_WEB_PROJECTS.setdefault(user_id, []).append({
+            "site_id": site_id,
+            "title": build_data.get("title", "Untitled"),
+            "type": build_data.get("type", "store")
+        })
+        base_url = get_public_site_base_url() or os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+        if not base_url:
+            raise RuntimeError("The public website URL is not configured.")
         live_url = f"{base_url}/apps/{site_id}"
         keyboard = [
             [InlineKeyboardButton("🚀 Open Live Mini-App", web_app={"url": live_url})],
@@ -2329,12 +2355,21 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
             parse_mode="Markdown"
         )
     except Exception as exc:
-        print(f"[!] Mini-App build failed: {exc}")
+        print(f"[!] Mini-App build failed: {type(exc).__name__}")
+        if site_id and not project_saved:
+            try:
+                await asyncio.to_thread(cleanup_failed_site_build, site_id)
+            except Exception as cleanup_error:
+                print(f"[!] Failed-build cleanup did not complete: {type(cleanup_error).__name__}")
+            if user_id in USER_WEB_PROJECTS:
+                USER_WEB_PROJECTS[user_id] = [
+                    project for project in USER_WEB_PROJECTS[user_id]
+                    if project.get("site_id") != site_id
+                ]
         await update.message.reply_text(
             "❌ We couldn’t complete your Mini-App build. Please try again. If the problem continues, contact the administrator."
         )
     return ConversationHandler.END
-
 
 async def build_step_style(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chosen = (update.message.text or "").strip().lower()
