@@ -848,8 +848,10 @@ class PublicWebsiteOriginTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import AsyncMock
         request = _request_from_ip()
         request.scope["server"] = ("attacker.example", 80)
-        with patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": "https://trusted.example"}, clear=False), \\
-             patch.object(cloud_bot, "get_generated_site_html", new=AsyncMock(return_value="<html></html>")):
+        with (
+            patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": "https://trusted.example"}, clear=False),
+            patch.object(cloud_bot, "get_generated_site_html", new=AsyncMock(return_value="<html></html>")),
+        ):
             response = await cloud_bot.serve_generated_site_sitemap("app_safe123", request)
         self.assertIn("https://trusted.example/apps/app_safe123", response.body.decode())
         self.assertNotIn("attacker.example", response.body.decode())
@@ -858,8 +860,11 @@ class PublicWebsiteOriginTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import AsyncMock
         request = _request_from_ip()
         request.scope["server"] = ("attacker.example", 80)
-        with patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": "https://trusted.example"}, clear=False), \\
-             patch.object(cloud_bot, "get_generated_site_html", new=AsyncMock(return_value="<html><head><title>Demo</title></head><body><main id=\\"home\\"></main></body></html>")):
+        html = '<html><head><title>Demo</title></head><body><main id="home"></main></body></html>'
+        with (
+            patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": "https://trusted.example"}, clear=False),
+            patch.object(cloud_bot, "get_generated_site_html", new=AsyncMock(return_value=html)),
+        ):
             response = await cloud_bot.serve_generated_app_page("app_safe123", "services", request)
         body = response.body.decode()
         self.assertIn('rel="canonical" href="https://trusted.example/apps/app_safe123/services"', body)
@@ -868,8 +873,10 @@ class PublicWebsiteOriginTests(unittest.IsolatedAsyncioTestCase):
     async def test_sitemap_fails_closed_when_public_origin_is_missing(self):
         from unittest.mock import AsyncMock
         request = _request_from_ip()
-        with patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": ""}, clear=False), \\
-             patch.object(cloud_bot, "get_generated_site_html", new=AsyncMock(return_value="<html></html>")):
+        with (
+            patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": ""}, clear=False),
+            patch.object(cloud_bot, "get_generated_site_html", new=AsyncMock(return_value="<html></html>")),
+        ):
             with self.assertRaises(cloud_bot.HTTPException) as raised:
                 await cloud_bot.serve_generated_site_sitemap("app_safe123", request)
         self.assertEqual(raised.exception.status_code, 503)
