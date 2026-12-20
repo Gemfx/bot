@@ -365,6 +365,7 @@ class PreviewSaveConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         second_update = type("Update", (), {"callback_query": second_query})()
         with patch.object(cloud_bot, "is_telegram_owner", return_value=True), \
              patch.object(cloud_bot, "load_saved_projects", return_value=[project]), \
+             patch.object(cloud_bot, "download_site_from_supabase", return_value="<html>old</html>"), \
              patch.object(cloud_bot, "upload_site_to_supabase") as upload, \
              patch.object(cloud_bot, "write_site_file_atomic"), \
              patch.object(cloud_bot, "save_saved_projects"):
