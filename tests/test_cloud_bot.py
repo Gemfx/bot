@@ -587,7 +587,7 @@ class WebsiteRequestEndpointTests(unittest.IsolatedAsyncioTestCase):
         source = '<html><head><style>body{margin:0}</style></head><body><header><nav><a class="brand" href="#home">Demo</a><div class="navlinks"><a href="#home">Home</a></div></nav></header><main id="home"><section id="offerings">Services</section><section id="about">About</section></main><footer id="contact">Contact</footer></body></html>'
         rendered = cloud_bot.render_site_page(source, "app_demo123", "services")
         self.assertIn('data-current-page="services"', rendered)
-        self.assertIn('href="/apps/app_demo123/home">Home</a>', rendered)
+        self.assertIn('href="/apps/app_demo123">Home</a>', rendered)
         self.assertIn('href="/apps/app_demo123/services">Services</a>', rendered)
         self.assertIn('href="/apps/app_demo123/about">About</a>', rendered)
         self.assertIn('href="/apps/app_demo123/contact">Contact</a>', rendered)
