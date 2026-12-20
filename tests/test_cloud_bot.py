@@ -635,7 +635,7 @@ class StorageReliabilityTests(unittest.TestCase):
 
 
 class StorageFallbackTests(unittest.TestCase):
-    def test_project_index_uses_local_cache_when_supabase_is_temporarily_unavailable(self):
+    def test_project_index_fails_closed_when_supabase_is_temporarily_unavailable(self):
         import json
         import os
         import tempfile
@@ -649,6 +649,26 @@ class StorageFallbackTests(unittest.TestCase):
             with patch.object(cloud_bot, "PROJECTS_INDEX_PATH", cache_path), \
                  patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \
                  patch.object(cloud_bot, "download_projects_index", side_effect=requests.ConnectionError("offline")):
+                with self.assertRaisesRegex(RuntimeError, "no cached data was used"):
+                    cloud_bot.load_saved_projects()
+
+    def test_missing_cloud_index_can_initialize_from_local_cache(self):
+        import json
+        import os
+        import tempfile
+        import requests
+
+        cached_projects = [{"site_id": "app_cached", "title": "Cached site"}]
+        response = unittest.mock.Mock()
+        response.status_code = 404
+        missing = requests.HTTPError("missing", response=response)
+        with tempfile.TemporaryDirectory() as folder:
+            cache_path = os.path.join(folder, "projects.json")
+            with open(cache_path, "w", encoding="utf-8") as handle:
+                json.dump(cached_projects, handle)
+            with patch.object(cloud_bot, "PROJECTS_INDEX_PATH", cache_path), \
+                 patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \
+                 patch.object(cloud_bot, "download_projects_index", side_effect=missing):
                 self.assertEqual(cloud_bot.load_saved_projects(), cached_projects)
 
     def test_project_index_is_not_reported_saved_when_supabase_write_fails(self):
