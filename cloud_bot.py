@@ -1308,6 +1308,8 @@ async def handle_webapp_order(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 def load_saved_projects() -> list:
     # Supabase is authoritative when configured; local JSON is only a cache/fallback.
+    # Never serve stale metadata after a storage outage: a later edit could overwrite
+    # newer cloud data with this stale cache.
     if supabase_storage_configured():
         try:
             data = download_projects_index()
@@ -1317,11 +1319,16 @@ def load_saved_projects() -> list:
             os.replace(temp_path, PROJECTS_INDEX_PATH)
             return data
         except requests.RequestException as exc:
-            # A missing index is normal on the first build; use local cache if present.
-            if getattr(exc.response, "status_code", None) != 404:
-                print(f"[!] Could not load project index from Supabase: {exc}")
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            if status_code != 404:
+                raise RuntimeError(
+                    "The saved website index is temporarily unavailable. Please try again; no cached data was used."
+                ) from exc
+            # A 404 means the index has not been created yet; local cache is safe to use.
         except Exception as exc:
-            print(f"[!] Could not load project index from Supabase: {exc}")
+            raise RuntimeError(
+                "The saved website index could not be verified. Please try again; no cached data was used."
+            ) from exc
     try:
         with open(PROJECTS_INDEX_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
