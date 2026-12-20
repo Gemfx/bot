@@ -511,7 +511,7 @@ body[data-current-page="contact"] #contact-page{display:block}
         count=1,
         flags=re.DOTALL,
     )
-    html_code = html_code.replace('href="#home"', f'href="{base}/home"', 1)
+    html_code = html_code.replace('href="#home"', f'href="{base}"', 1)
     html_code = html_code.replace('href="#offerings"', f'href="{base}/services"')
     html_code = html_code.replace('href="#about"', f'href="{base}/about"')
     contact_panel = (
