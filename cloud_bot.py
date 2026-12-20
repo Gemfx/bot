@@ -565,7 +565,6 @@ async def get_mining_status():
     return {"status": "online"}
 
 
-@api_app.post("/api/site-request")
 def is_valid_contact(value: str) -> bool:
     """Accept a conventional email address or an international phone number."""
     if not isinstance(value, str):
@@ -581,6 +580,7 @@ def is_valid_contact(value: str) -> bool:
     return 7 <= digit_count <= 15
 
 
+@api_app.post("/api/site-request")
 async def submit_site_request(payload: dict, request: Request):
     """Receive validated website requests submitted from an external browser."""
     if not isinstance(payload, dict):
