@@ -4,6 +4,36 @@ from unittest.mock import patch
 import cloud_bot
 
 
+class EditPreviewDraftCleanupTests(unittest.TestCase):
+    def setUp(self):
+        self.original = dict(cloud_bot.EDIT_PREVIEW_DRAFTS)
+        cloud_bot.EDIT_PREVIEW_DRAFTS.clear()
+
+    def tearDown(self):
+        cloud_bot.EDIT_PREVIEW_DRAFTS.clear()
+        cloud_bot.EDIT_PREVIEW_DRAFTS.update(self.original)
+
+    def test_prune_removes_expired_but_keeps_active_saving_draft(self):
+        cloud_bot.EDIT_PREVIEW_DRAFTS.update({
+            "expired": {"expires_at": 10, "saving": False},
+            "active": {"expires_at": 50, "saving": False},
+            "saving": {"expires_at": 5, "saving": True},
+        })
+        cloud_bot.prune_edit_preview_drafts(now=20)
+        self.assertNotIn("expired", cloud_bot.EDIT_PREVIEW_DRAFTS)
+        self.assertIn("active", cloud_bot.EDIT_PREVIEW_DRAFTS)
+        self.assertIn("saving", cloud_bot.EDIT_PREVIEW_DRAFTS)
+
+    def test_prune_caps_oldest_non_saving_drafts(self):
+        cloud_bot.EDIT_PREVIEW_DRAFTS.update({
+            f"draft-{i}": {"expires_at": i, "saving": False} for i in range(5)
+        })
+        cloud_bot.prune_edit_preview_drafts(now=0, max_entries=3)
+        self.assertEqual(len(cloud_bot.EDIT_PREVIEW_DRAFTS), 3)
+        self.assertNotIn("draft-0", cloud_bot.EDIT_PREVIEW_DRAFTS)
+        self.assertNotIn("draft-1", cloud_bot.EDIT_PREVIEW_DRAFTS)
+
+
 class TelegramOwnerCommandAccessTests(unittest.IsolatedAsyncioTestCase):
     async def test_non_owner_cannot_start_builder(self):
         from types import SimpleNamespace
