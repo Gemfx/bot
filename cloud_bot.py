@@ -1476,9 +1476,10 @@ async def tg_edit_preview_callback(update: Update, context: ContextTypes.DEFAULT
         project['type'] = str(draft['data'].get('type', 'store'))[:30]
         project['build_data'] = draft['data']
         project['updated_at'] = int(time.time())
-        # Persist and verify project metadata before replacing the local serving cache.
-        save_saved_projects(project_list)
+        # Mark the attempt before persistence: cloud metadata may be written even if
+        # the subsequent local-cache write fails inside save_saved_projects().
         metadata_updated = True
+        save_saved_projects(project_list)
         await asyncio.to_thread(write_site_file_atomic, draft['site_id'], draft['html'])
         EDIT_PREVIEW_DRAFTS.pop(token, None)
         live_url = os.getenv('RENDER_EXTERNAL_URL', 'https://your-app-name.onrender.com').rstrip('/') + f"/apps/{draft['site_id']}"
