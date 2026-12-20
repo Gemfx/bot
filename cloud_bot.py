@@ -282,6 +282,28 @@ THEME_PALETTES = {
     "slate": {"label": "Slate", "hex": "#64748b"},
 }
 
+def make_build_conversation_handler():
+    """Build the website conversation and route inline callbacks even during stale states."""
+    return ConversationHandler(
+        entry_points=[CommandHandler(["build", "BUILD"], build_start)],
+        states={
+            STEP_TYPE:  [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_type)],
+            STEP_TITLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_title)],
+            STEP_DESC:  [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_desc)],
+            STEP_ITEMS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
+            STEP_THEME: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_theme)],
+            STEP_STYLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_style)],
+        },
+        fallbacks=[
+            CommandHandler(["cancel", "CANCEL"], build_cancel),
+            CallbackQueryHandler(crypto_coin_callback, pattern=r"^cc:"),
+            CallbackQueryHandler(tg_edit_callback, pattern=r"^edit(f)?:"),
+            CallbackQueryHandler(tg_edit_preview_callback, pattern=r"^editpreview:"),
+            CallbackQueryHandler(tg_app_dashboard_callback, pattern=r"^appdash:"),
+        ],
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global tg_app_global, telethon_client_one
@@ -289,18 +311,7 @@ async def lifespan(app: FastAPI):
     if TELEGRAM_TOKEN:
         tg_app_global = ApplicationBuilder().token(TELEGRAM_TOKEN).request(HTTPXRequest(connect_timeout=30.0, read_timeout=30.0)).build()
 
-        build_conv = ConversationHandler(
-            entry_points=[CommandHandler(["build", "BUILD"], build_start)],
-            states={
-                STEP_TYPE:  [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_type)],
-                STEP_TITLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_title)],
-                STEP_DESC:  [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_desc)],
-                STEP_ITEMS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
-                STEP_THEME: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_theme)],
-                STEP_STYLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_style)],
-            },
-            fallbacks=[CommandHandler(["cancel", "CANCEL"], build_cancel)],
-        )
+        build_conv = make_build_conversation_handler()
 
         tg_app_global.add_handler(build_conv)
         # Keep /cancel available even if the conversation state is missing or stale.
