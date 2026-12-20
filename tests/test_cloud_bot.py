@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 import cloud_bot
+from telegram import Bot, Update
 
 
 class EditPreviewDraftCleanupTests(unittest.TestCase):
@@ -36,8 +37,7 @@ class EditPreviewDraftCleanupTests(unittest.TestCase):
 
 class TelegramCallbackRoutingTests(unittest.TestCase):
     def test_inline_callbacks_are_conversation_fallbacks(self):
-        from types import SimpleNamespace
-
+        bot = Bot("123456:TEST_TOKEN")
         handler = cloud_bot.make_build_conversation_handler()
         callback_data = (
             "edit:app_example123",
@@ -48,9 +48,28 @@ class TelegramCallbackRoutingTests(unittest.TestCase):
             "cc:btc",
         )
         for data in callback_data:
-            update = SimpleNamespace(
-                callback_query=SimpleNamespace(data=data)
-            )
+            update = Update.de_json({
+                "update_id": 1,
+                "callback_query": {
+                    "id": "callback-test",
+                    "from": {
+                        "id": 12345,
+                        "is_bot": False,
+                        "first_name": "Test",
+                    },
+                    "chat_instance": "chat-test",
+                    "data": data,
+                    "message": {
+                        "message_id": 1,
+                        "date": 1700000000,
+                        "chat": {
+                            "id": 12345,
+                            "type": "private",
+                        },
+                        "text": "Select an option",
+                    },
+                },
+            }, bot)
             with self.subTest(callback_data=data):
                 self.assertTrue(
                     any(fallback.check_update(update) for fallback in handler.fallbacks),
