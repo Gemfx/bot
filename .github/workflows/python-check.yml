@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main, security/owner-access-phase1]
   push:
-    branches: [security/owner-access-phase1]
+    branches: [security/owner-access-phase1, feature/website-builder-upgrades]
 
 jobs:
   compile-and-import:
