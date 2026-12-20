@@ -34,6 +34,30 @@ class EditPreviewDraftCleanupTests(unittest.TestCase):
         self.assertNotIn("draft-1", cloud_bot.EDIT_PREVIEW_DRAFTS)
 
 
+class TelegramCallbackRoutingTests(unittest.TestCase):
+    def test_inline_callbacks_are_conversation_fallbacks(self):
+        from types import SimpleNamespace
+
+        handler = cloud_bot.make_build_conversation_handler()
+        callback_data = (
+            "edit:app_example123",
+            "edit:cancel",
+            "editf:title",
+            "editpreview:token",
+            "appdash:edit:app_example123",
+            "cc:btc",
+        )
+        for data in callback_data:
+            update = SimpleNamespace(
+                callback_query=SimpleNamespace(data=data)
+            )
+            with self.subTest(callback_data=data):
+                self.assertTrue(
+                    any(fallback.check_update(update) for fallback in handler.fallbacks),
+                    f"No conversation fallback matched {data}",
+                )
+
+
 class TelegramOwnerCommandAccessTests(unittest.IsolatedAsyncioTestCase):
     async def test_non_owner_cannot_start_builder(self):
         from types import SimpleNamespace
