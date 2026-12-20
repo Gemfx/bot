@@ -558,8 +558,7 @@ def build_site_sitemap(site_id: str, base_url: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id):
         raise HTTPException(status_code=404, detail="Generated Web App not found.")
     origin = base_url.rstrip("/")
-    urls = [f"{origin}/apps/{site_id}" if page == "home" else f"{origin}/apps/{site_id}/{page}" for page in sorted(SITE_PAGE_SLUGS) if page != "home" or True]
-    urls = list(dict.fromkeys(urls))
+    urls = [f"{origin}/apps/{site_id}" if page == "home" else f"{origin}/apps/{site_id}/{page}" for page in sorted(SITE_PAGE_SLUGS)]
     entries = "".join(f"<url><loc>{html_lib.escape(url, quote=True)}</loc></url>" for url in urls)
     return '<?xml version="1.0" encoding="UTF-8"?>' + '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + entries + "</urlset>"
 
