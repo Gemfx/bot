@@ -2,9 +2,9 @@ name: Python checks
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, security/owner-access-phase1]
   push:
-    branches: [security/owner-access-phase1]
+    branches: [security/owner-access-phase1, feature/website-builder-upgrades]
 
 jobs:
   compile-and-import:
@@ -21,7 +21,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Compile bot modules
-        run: python -m py_compile bot_core.py cloud_bot.py local_agent.py
+        run: python -m py_compile bot_core.py cloud_bot.py local_agent.py website_image_generation.py
       - name: Run Mini-App safety regression tests
         run: python -m unittest discover -s tests -v
       - name: Verify Discord worker imports

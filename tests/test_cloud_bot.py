@@ -4,6 +4,36 @@ from unittest.mock import patch
 import cloud_bot
 
 
+class EditPreviewDraftCleanupTests(unittest.TestCase):
+    def setUp(self):
+        self.original = dict(cloud_bot.EDIT_PREVIEW_DRAFTS)
+        cloud_bot.EDIT_PREVIEW_DRAFTS.clear()
+
+    def tearDown(self):
+        cloud_bot.EDIT_PREVIEW_DRAFTS.clear()
+        cloud_bot.EDIT_PREVIEW_DRAFTS.update(self.original)
+
+    def test_prune_removes_expired_but_keeps_active_saving_draft(self):
+        cloud_bot.EDIT_PREVIEW_DRAFTS.update({
+            "expired": {"expires_at": 10, "saving": False},
+            "active": {"expires_at": 50, "saving": False},
+            "saving": {"expires_at": 5, "saving": True},
+        })
+        cloud_bot.prune_edit_preview_drafts(now=20)
+        self.assertNotIn("expired", cloud_bot.EDIT_PREVIEW_DRAFTS)
+        self.assertIn("active", cloud_bot.EDIT_PREVIEW_DRAFTS)
+        self.assertIn("saving", cloud_bot.EDIT_PREVIEW_DRAFTS)
+
+    def test_prune_caps_oldest_non_saving_drafts(self):
+        cloud_bot.EDIT_PREVIEW_DRAFTS.update({
+            f"draft-{i}": {"expires_at": i, "saving": False} for i in range(5)
+        })
+        cloud_bot.prune_edit_preview_drafts(now=0, max_entries=3)
+        self.assertEqual(len(cloud_bot.EDIT_PREVIEW_DRAFTS), 3)
+        self.assertNotIn("draft-0", cloud_bot.EDIT_PREVIEW_DRAFTS)
+        self.assertNotIn("draft-1", cloud_bot.EDIT_PREVIEW_DRAFTS)
+
+
 class TelegramOwnerCommandAccessTests(unittest.IsolatedAsyncioTestCase):
     async def test_non_owner_cannot_start_builder(self):
         from types import SimpleNamespace
@@ -105,6 +135,183 @@ class MiniAppSafetyTests(unittest.TestCase):
         })
         self.assertIn("--accent:#10b981", html)
 
+    def test_mobile_navigation_has_accessible_toggle_and_menu(self):
+        html = cloud_bot.render_interactive_webapp({"type": "agency", "title": "Demo"})
+        self.assertIn('id="mobileMenuToggle"', html)
+        self.assertIn('aria-expanded="false"', html)
+        self.assertIn('aria-controls="siteNavLinks"', html)
+        self.assertIn('id="siteNavLinks"', html)
+        self.assertIn("function closeMobileMenu()", html)
+        self.assertIn("siteNav.querySelectorAll('a')", html)
+        self.assertIn(".nav.menu-open .navlinks", html)
+
+    def test_generated_site_response_sets_browser_security_headers(self):
+        response = cloud_bot.generated_site_response("<html><body>Demo</body></html>")
+        self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(response.headers["Referrer-Policy"], "strict-origin-when-cross-origin")
+        self.assertEqual(response.headers["Permissions-Policy"], "camera=(), microphone=(), geolocation=()")
+
+    def test_generated_pages_include_accessible_breadcrumbs_and_schema(self):
+        html = '<html><head><title>Demo</title><meta name="description" content="A demo site"></head><body><main id="home"><h1>Demo</h1></main></body></html>'
+        rendered = cloud_bot.render_site_page(html, "demo_123", "services", "https://example.com/apps/demo_123/services")
+        self.assertIn('aria-label="Breadcrumb"', rendered)
+        self.assertIn('aria-current="page">Services</span>', rendered)
+        self.assertIn('"@type": "BreadcrumbList"', rendered)
+        self.assertIn('"position": 2, "name": "Services"', rendered)
+
+    def test_home_page_uses_one_canonical_url_and_breadcrumb_target(self):
+        html = '<html><head><title>Demo</title><meta name="description" content="A demo site"></head><body><main id="home"></main></body></html>'
+        root_url = "https://example.com/apps/demo_123"
+        home = cloud_bot.render_site_page(html, "demo_123", "home", root_url)
+        services = cloud_bot.render_site_page(html, "demo_123", "services", root_url + "/services")
+        self.assertIn(f'<link rel="canonical" href="{root_url}">', home)
+        self.assertIn(f'<a href="/apps/demo_123">{ "Home" }</a>', services)
+        self.assertIn(f'"name": "Home", "item": "{root_url}"', services)
+        self.assertNotIn(root_url + "/home", services)
+
+    def test_generated_site_sitemap_lists_all_public_pages(self):
+        sitemap = cloud_bot.build_site_sitemap("demo_123", "https://example.com/")
+        self.assertIn("<urlset", sitemap)
+        self.assertIn("https://example.com/apps/demo_123", sitemap)
+        for page in ("services", "about", "contact"):
+            self.assertIn(f"https://example.com/apps/demo_123/{page}", sitemap)
+
+    def test_generated_site_robots_file_points_to_its_sitemap(self):
+        robots = cloud_bot.build_site_robots("demo_123", "https://example.com/")
+        self.assertIn("User-agent: *", robots)
+        self.assertIn("Allow: /apps/demo_123", robots)
+        self.assertIn("Sitemap: https://example.com/apps/demo_123/sitemap.xml", robots)
+
+    def test_page_seo_includes_hero_image_in_social_sharing_metadata(self):
+        html = '<html><head><title>Demo</title><meta name="description" content="A demo site"></head><body><img class="hero-photo" src="https://cdn.example.com/hero.jpg" alt="Demo"></body></html>'
+        rendered = cloud_bot.render_site_page(html, "demo_123", "home", "https://example.com/apps/demo_123/home")
+        self.assertIn('property="og:image" content="https://cdn.example.com/hero.jpg"', rendered)
+        self.assertIn('name="twitter:card" content="summary_large_image"', rendered)
+        self.assertIn('name="twitter:image" content="https://cdn.example.com/hero.jpg"', rendered)
+
+    def test_generated_site_has_skip_link_focus_styles_and_named_navigation(self):
+        html = cloud_bot.render_interactive_webapp({"type": "agency", "title": "Demo Studio"})
+        self.assertIn('class="skip-link" href="#home">Skip to main content</a>', html)
+        self.assertIn('aria-label="Main navigation"', html)
+        self.assertIn('.skip-link:focus', html)
+        self.assertIn(':focus-visible', html)
+        self.assertIn('alt="Demo Studio featured image"', html)
+
+    def test_mobile_navigation_starts_hidden_until_menu_is_opened(self):
+        html = cloud_bot.render_interactive_webapp({"type": "agency"})
+        self.assertIn("@media(max-width:760px)", html)
+        self.assertIn(".mobile-menu-toggle{display:inline-flex", html)
+        self.assertIn(".navlinks{display:none;position:absolute", html)
+
+    def test_enquiry_form_has_accessible_validation_feedback(self):
+        html = cloud_bot.render_interactive_webapp({"type": "agency", "title": "Demo"})
+        self.assertIn('id="requestFeedback"', html)
+        self.assertIn('aria-live="polite"', html)
+        self.assertIn("Please enter your name (at least 2 characters).", html)
+        self.assertIn("Please enter a valid phone number or email address.", html)
+        self.assertIn("Your request was sent successfully.", html)
+        self.assertIn("We could not send your request.", html)
+
+    def test_enquiry_form_uses_name_and_contact_autocomplete(self):
+        html = cloud_bot.render_interactive_webapp({"type": "agency"})
+        self.assertIn('autocomplete="name"', html)
+        self.assertIn('autocomplete="email"', html)
+        self.assertIn('minlength="2"', html)
+        self.assertIn('minlength="5"', html)
+
+    def test_store_cart_persists_per_site_and_validates_saved_items(self):
+        html = cloud_bot.render_interactive_webapp({"type": "store", "title": "Demo Store"})
+        self.assertIn("website-cart:", html)
+        self.assertIn("localStorage.getItem(cartStorageKey)", html)
+        self.assertIn("localStorage.setItem(cartStorageKey", html)
+        self.assertIn("Number.isInteger(item.quantity)", html)
+        self.assertIn("data-site-id=", cloud_bot.render_site_page(html, "app_demo123", "home"))
+
+    def test_cart_is_persisted_after_quantity_and_remove_updates(self):
+        html = cloud_bot.render_interactive_webapp({"type": "store"})
+        self.assertIn("persistCart();", html)
+        self.assertIn("cart.splice(i,1);renderCart();", html)
+        self.assertIn("item.quantity=Math.min(99", html)
+
+
+class MiniAppDesignUpgradeTests(unittest.TestCase):
+    def test_supported_design_styles_are_applied(self):
+        for style in ("minimalist", "luxury", "modern", "corporate", "creative", "futuristic", "elegant"):
+            with self.subTest(style=style):
+                html = cloud_bot.render_interactive_webapp({"type": "agency", "design_style": style})
+                self.assertIn(f'data-design-style="{style}"', html)
+
+    def test_unknown_design_style_falls_back_to_modern(self):
+        html = cloud_bot.render_interactive_webapp({"design_style": 'modern" onload="alert(1)'})
+        self.assertIn('data-design-style="modern"', html)
+        self.assertNotIn('onload="alert(1)', html)
+
+    def test_visitor_theme_toggle_and_reduced_motion_support_exist(self):
+        html = cloud_bot.render_interactive_webapp({"animations": True})
+        self.assertIn('id="themeToggle"', html)
+        self.assertIn('Switch to dark theme', html)
+        self.assertIn('prefers-reduced-motion:reduce', html)
+        self.assertIn('data-animations="on"', html)
+
+    def test_animation_can_be_disabled(self):
+        html = cloud_bot.render_interactive_webapp({"animations": False})
+        self.assertIn('data-animations="off"', html)
+
+    def test_seo_and_social_preview_metadata_are_escaped(self):
+        html = cloud_bot.render_interactive_webapp({
+            "title": 'A Brand "Online"',
+            "desc": '<script>alert("x")</script> Useful description',
+        })
+        self.assertIn('<meta name="description"', html)
+        self.assertIn('property="og:title"', html)
+        self.assertIn('name="twitter:card"', html)
+        self.assertIn('application/ld+json', html)
+        self.assertNotIn('<script>alert("x")</script>', html)
+
+
+    def test_listing_controls_include_category_filter_and_price_sort(self):
+        html = cloud_bot.render_interactive_webapp({
+            "type": "store",
+            "items": [
+                {"name": "T-shirt", "price": "₦12,000", "category": "Clothing"},
+                {"name": "Sneakers", "price": "₦35,000", "category": "Footwear"},
+            ],
+        })
+        self.assertIn('id="itemCategory"', html)
+        self.assertIn('value="price_low"', html)
+        self.assertIn('value="price_high"', html)
+        self.assertIn('id="clearListingFilters"', html)
+        self.assertIn('"category": "Clothing"', html)
+        self.assertIn("numericPrice", html)
+        self.assertIn("matchesCategory", html)
+
+    def test_each_generated_page_has_unique_seo_metadata_and_canonical_url(self):
+        source = (
+            '<!doctype html><html><head><title>Sample Brand</title>'
+            '<meta name="description" content="A sample brand description.">'
+            '<meta property="og:title" content="Sample Brand">'
+            '<meta property="og:description" content="A sample brand description.">'
+            '<meta name="twitter:title" content="Sample Brand">'
+            '<meta name="twitter:description" content="A sample brand description.">'
+            '</head><body><div class="navlinks"></div></body></html>'
+        )
+        page = cloud_bot.render_site_page(
+            source, "sample_123", "services",
+            "https://example.com/apps/sample_123/services",
+        )
+        self.assertIn("<title>Services | Sample Brand</title>", page)
+        self.assertIn('rel="canonical" href="https://example.com/apps/sample_123/services"', page)
+        self.assertIn('property="og:url" content="https://example.com/apps/sample_123/services"', page)
+        self.assertIn('name="twitter:description"', page)
+        self.assertIn('"@type": "WebPage"', page)
+        self.assertIn('"url": "https://example.com/apps/sample_123/services"', page)
+
+    def test_home_page_seo_title_stays_brand_name(self):
+        source = '<html><head><title>Sample Brand</title><meta name="description" content="Brand description"></head><body><div class="navlinks"></div></body></html>'
+        page = cloud_bot.render_site_page(source, "sample_123", "home", "https://example.com/apps/sample_123")
+        self.assertIn("<title>Sample Brand</title>", page)
+        self.assertIn('rel="canonical" href="https://example.com/apps/sample_123"', page)
+
 
 class MiniAppInputHardeningTests(unittest.TestCase):
     def test_renderer_restricts_untrusted_site_type_before_html_interpolation(self):
@@ -198,6 +405,7 @@ class PreviewSaveConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         second_update = type("Update", (), {"callback_query": second_query})()
         with patch.object(cloud_bot, "is_telegram_owner", return_value=True), \
              patch.object(cloud_bot, "load_saved_projects", return_value=[project]), \
+             patch.object(cloud_bot, "download_site_from_supabase", return_value="<html>old</html>"), \
              patch.object(cloud_bot, "upload_site_to_supabase") as upload, \
              patch.object(cloud_bot, "write_site_file_atomic"), \
              patch.object(cloud_bot, "save_saved_projects"):
@@ -252,14 +460,17 @@ class WebsiteRequestEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.old_owners = cloud_bot.TELEGRAM_OWNER_IDS
         self.old_app = cloud_bot.tg_app_global
         self.old_limits = cloud_bot.SITE_REQUEST_RATE_LIMIT
+        self.old_idempotency = cloud_bot.SITE_REQUEST_IDEMPOTENCY
         cloud_bot.TELEGRAM_OWNER_IDS = {"12345"}
         cloud_bot.tg_app_global = _FakeTelegramApp()
         cloud_bot.SITE_REQUEST_RATE_LIMIT = {}
+        cloud_bot.SITE_REQUEST_IDEMPOTENCY = {}
 
     def tearDown(self):
         cloud_bot.TELEGRAM_OWNER_IDS = self.old_owners
         cloud_bot.tg_app_global = self.old_app
         cloud_bot.SITE_REQUEST_RATE_LIMIT = self.old_limits
+        cloud_bot.SITE_REQUEST_IDEMPOTENCY = self.old_idempotency
 
     async def test_external_request_is_forwarded_to_configured_owner(self):
         result = await cloud_bot.submit_site_request(
@@ -277,6 +488,24 @@ class WebsiteRequestEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(messages[0]["chat_id"], 12345)
         self.assertIn("Demo Store", messages[0]["text"])
         self.assertIn("2 × T-shirt", messages[0]["text"])
+
+    async def test_idempotency_key_prevents_duplicate_owner_notifications(self):
+        request = _request_from_ip()
+        request.scope["headers"] = [(b"idempotency-key", b"request-reference-123456")]
+        payload = {"customer": {"name": "Ada", "contact": "ada@example.com"}}
+        first = await cloud_bot.submit_site_request(payload, request)
+        second = await cloud_bot.submit_site_request(payload, request)
+        self.assertEqual(first, {"ok": True})
+        self.assertEqual(second, {"ok": True, "duplicate": True})
+        self.assertEqual(len(cloud_bot.tg_app_global.bot.messages), 1)
+
+    async def test_idempotency_rejects_invalid_reference(self):
+        request = _request_from_ip()
+        request.scope["headers"] = [(b"idempotency-key", b"bad")]
+        with self.assertRaises(cloud_bot.HTTPException) as raised:
+            await cloud_bot.submit_site_request({"customer": {"name": "Ada"}}, request)
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertEqual(cloud_bot.tg_app_global.bot.messages, [])
 
     async def test_external_request_requires_customer_details_or_items(self):
         with self.assertRaises(cloud_bot.HTTPException) as raised:
@@ -354,6 +583,66 @@ class WebsiteRequestEndpointTests(unittest.IsolatedAsyncioTestCase):
                     await cloud_bot.serve_generated_app(site_id)
                 self.assertEqual(raised.exception.status_code, 404)
 
+    async def test_multi_page_renderer_adds_distinct_page_routes(self):
+        source = '<html><head><style>body{margin:0}</style></head><body><header><nav><a class="brand" href="#home">Demo</a><div class="navlinks"><a href="#home">Home</a></div></nav></header><main id="home"><section id="offerings">Services</section><section id="about">About</section></main><footer id="contact">Contact</footer></body></html>'
+        rendered = cloud_bot.render_site_page(source, "app_demo123", "services")
+        self.assertIn('data-current-page="services"', rendered)
+        self.assertIn('href="/apps/app_demo123">Home</a>', rendered)
+        self.assertIn('href="/apps/app_demo123/services">Services</a>', rendered)
+        self.assertIn('href="/apps/app_demo123/about">About</a>', rendered)
+        self.assertIn('href="/apps/app_demo123/contact">Contact</a>', rendered)
+        self.assertIn('body[data-current-page="services"] #home>.hero', rendered)
+
+    async def test_multi_page_route_returns_requested_page(self):
+        html = '<html><head><style></style></head><body><div class="navlinks"></div><main id="home"><section id="offerings">Services</section><section id="about">About</section></main><footer id="contact">Contact</footer></body></html>'
+        with patch.object(cloud_bot, "get_generated_site_html", return_value=html):
+            response = await cloud_bot.serve_generated_app_page("app_demo123", "about")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('data-current-page="about"', response.body.decode("utf-8"))
+
+    async def test_multi_page_route_rejects_unknown_page(self):
+        with self.assertRaises(cloud_bot.HTTPException) as raised:
+            await cloud_bot.serve_generated_app_page("app_demo123", "admin")
+        self.assertEqual(raised.exception.status_code, 404)
+
+
+
+class FailedBuildCleanupTests(unittest.TestCase):
+    def test_optional_image_cleanup_removes_partially_uploaded_image(self):
+        with patch.object(cloud_bot, "supabase_storage_request") as storage:
+            cloud_bot.cleanup_site_image("app_image01")
+        storage.assert_called_once_with("DELETE", "sites/app_image01.jpg")
+
+    def test_optional_image_cleanup_rejects_invalid_site_id(self):
+        with patch.object(cloud_bot, "supabase_storage_request") as storage:
+            with self.assertRaises(ValueError):
+                cloud_bot.cleanup_site_image("../invalid")
+            storage.assert_not_called()
+
+    def test_cleanup_removes_cloud_html_and_image_and_local_file(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            site_id = "app_cleanup01"
+            local_file = Path(temp_dir) / f"{site_id}.html"
+            local_file.write_text("<html>partial</html>", encoding="utf-8")
+            with (
+                patch.object(cloud_bot, "GENERATED_SITES_DIR", temp_dir),
+                patch.object(cloud_bot, "supabase_storage_request") as storage,
+            ):
+                cloud_bot.cleanup_failed_site_build(site_id)
+            self.assertFalse(local_file.exists())
+            self.assertEqual(
+                [call.args[:2] for call in storage.call_args_list],
+                [("DELETE", f"sites/{site_id}.html"), ("DELETE", f"sites/{site_id}.jpg")],
+            )
+
+    def test_cleanup_rejects_invalid_site_id_before_storage_access(self):
+        with patch.object(cloud_bot, "supabase_storage_request") as storage:
+            with self.assertRaises(ValueError):
+                cloud_bot.cleanup_failed_site_build("../invalid")
+            storage.assert_not_called()
 
 
 class StorageReliabilityTests(unittest.TestCase):
@@ -424,7 +713,7 @@ class StorageReliabilityTests(unittest.TestCase):
 
 
 class StorageFallbackTests(unittest.TestCase):
-    def test_project_index_uses_local_cache_when_supabase_is_temporarily_unavailable(self):
+    def test_project_index_fails_closed_when_supabase_is_temporarily_unavailable(self):
         import json
         import os
         import tempfile
@@ -438,6 +727,26 @@ class StorageFallbackTests(unittest.TestCase):
             with patch.object(cloud_bot, "PROJECTS_INDEX_PATH", cache_path), \
                  patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \
                  patch.object(cloud_bot, "download_projects_index", side_effect=requests.ConnectionError("offline")):
+                with self.assertRaisesRegex(RuntimeError, "no cached data was used"):
+                    cloud_bot.load_saved_projects()
+
+    def test_missing_cloud_index_can_initialize_from_local_cache(self):
+        import json
+        import os
+        import tempfile
+        import requests
+
+        cached_projects = [{"site_id": "app_cached", "title": "Cached site"}]
+        response = unittest.mock.Mock()
+        response.status_code = 404
+        missing = requests.HTTPError("missing", response=response)
+        with tempfile.TemporaryDirectory() as folder:
+            cache_path = os.path.join(folder, "projects.json")
+            with open(cache_path, "w", encoding="utf-8") as handle:
+                json.dump(cached_projects, handle)
+            with patch.object(cloud_bot, "PROJECTS_INDEX_PATH", cache_path), \
+                 patch.object(cloud_bot, "supabase_storage_configured", return_value=True), \
+                 patch.object(cloud_bot, "download_projects_index", side_effect=missing):
                 self.assertEqual(cloud_bot.load_saved_projects(), cached_projects)
 
     def test_project_index_is_not_reported_saved_when_supabase_write_fails(self):
@@ -551,7 +860,7 @@ class BuildErrorPrivacyTests(unittest.IsolatedAsyncioTestCase):
         context = SimpleNamespace(user_data={"build_data": {"type": "store", "title": "Test Store"}})
 
         with patch.object(cloud_bot, "render_interactive_webapp", side_effect=RuntimeError("private storage endpoint details")):
-            await cloud_bot.build_step_theme(update, context)
+            await cloud_bot.publish_built_site(update, context)
 
         replies = [call.args[0] for call in message.reply_text.await_args_list]
         self.assertEqual(len(replies), 2)
@@ -587,3 +896,148 @@ class CommandRateLimitTests(unittest.TestCase):
 
     def test_missing_user_is_rejected(self):
         self.assertFalse(cloud_bot.allow_command_request("telegram", None, "crypto"))
+
+class GeneratedSiteRobotsTests(unittest.TestCase):
+    def test_robots_txt_uses_real_newlines_and_points_to_sitemap(self):
+        robots = cloud_bot.build_site_robots("app_demo123", "https://example.com/")
+        self.assertEqual(robots.splitlines(), [
+            "User-agent: *",
+            "Allow: /apps/app_demo123",
+            "Sitemap: https://example.com/apps/app_demo123/sitemap.xml",
+        ])
+
+
+class ContactValidationTests(unittest.IsolatedAsyncioTestCase):
+    def test_contact_validator_accepts_email_and_international_phone(self):
+        self.assertTrue(cloud_bot.is_valid_contact("customer@example.com"))
+        self.assertTrue(cloud_bot.is_valid_contact("+234 801 234 5678"))
+        self.assertTrue(cloud_bot.is_valid_contact("(212) 555-0123"))
+
+    def test_contact_validator_rejects_malformed_values(self):
+        for value in ("abcde", "customer@", "name@localhost", "12345", "+123456"):
+            with self.subTest(value=value):
+                self.assertFalse(cloud_bot.is_valid_contact(value))
+
+    def test_generated_request_form_uses_real_contact_validation(self):
+        html = cloud_bot.render_interactive_webapp({"type": "agency"})
+        self.assertIn("function isValidContact(value)", html)
+        self.assertIn("if(!isValidContact(contact))", html)
+
+    async def test_external_request_rejects_malformed_contact(self):
+        with patch.object(cloud_bot, "tg_app_global", _FakeTelegramApp()), \
+             patch.object(cloud_bot, "TELEGRAM_OWNER_IDS", {"12345"}):
+            with self.assertRaises(cloud_bot.HTTPException) as raised:
+                await cloud_bot.submit_site_request(
+                    {"customer": {"name": "Ada", "contact": "not-a-contact"}},
+                    _request_from_ip("203.0.113.88"),
+                )
+        self.assertEqual(raised.exception.status_code, 400)
+
+
+class PublicWebsiteOriginTests(unittest.IsolatedAsyncioTestCase):
+    def test_public_origin_requires_configured_https_url(self):
+        with patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": "https://sites.example.com/"}, clear=False):
+            self.assertEqual(cloud_bot.get_public_site_base_url(), "https://sites.example.com")
+        with patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": "http://attacker.example"}, clear=False):
+            self.assertEqual(cloud_bot.get_public_site_base_url(), "")
+        with patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": "https://user:pass@example.com"}, clear=False):
+            self.assertEqual(cloud_bot.get_public_site_base_url(), "")
+
+    async def test_sitemap_uses_configured_origin_not_request_host(self):
+        from unittest.mock import AsyncMock
+        request = _request_from_ip()
+        request.scope["server"] = ("attacker.example", 80)
+        with (
+            patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": "https://trusted.example"}, clear=False),
+            patch.object(cloud_bot, "get_generated_site_html", new=AsyncMock(return_value="<html></html>")),
+        ):
+            response = await cloud_bot.serve_generated_site_sitemap("app_safe123", request)
+        self.assertIn("https://trusted.example/apps/app_safe123", response.body.decode())
+        self.assertNotIn("attacker.example", response.body.decode())
+
+    async def test_page_canonical_url_uses_configured_origin_not_request_host(self):
+        from unittest.mock import AsyncMock
+        request = _request_from_ip()
+        request.scope["server"] = ("attacker.example", 80)
+        html = '<html><head><title>Demo</title></head><body><main id="home"></main></body></html>'
+        with (
+            patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": "https://trusted.example"}, clear=False),
+            patch.object(cloud_bot, "get_generated_site_html", new=AsyncMock(return_value=html)),
+        ):
+            response = await cloud_bot.serve_generated_app_page("app_safe123", "services", request)
+        body = response.body.decode()
+        self.assertIn('rel="canonical" href="https://trusted.example/apps/app_safe123/services"', body)
+        self.assertNotIn("attacker.example", body)
+
+    async def test_sitemap_fails_closed_when_public_origin_is_missing(self):
+        from unittest.mock import AsyncMock
+        request = _request_from_ip()
+        with (
+            patch.dict(cloud_bot.os.environ, {"RENDER_EXTERNAL_URL": ""}, clear=False),
+            patch.object(cloud_bot, "get_generated_site_html", new=AsyncMock(return_value="<html></html>")),
+        ):
+            with self.assertRaises(cloud_bot.HTTPException) as raised:
+                await cloud_bot.serve_generated_site_sitemap("app_safe123", request)
+        self.assertEqual(raised.exception.status_code, 503)
+
+
+class PreviewIframeIsolationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_preview_iframe_is_sandboxed_and_sends_no_referrer(self):
+        token = "preview-isolation-test"
+        original = cloud_bot.EDIT_PREVIEW_DRAFTS.get(token)
+        cloud_bot.EDIT_PREVIEW_DRAFTS[token] = {"html": "<html><body>preview</body></html>", "expires_at": cloud_bot.time.time() + 60}
+        try:
+            response = await cloud_bot.serve_edit_preview(token)
+        finally:
+            if original is None:
+                cloud_bot.EDIT_PREVIEW_DRAFTS.pop(token, None)
+            else:
+                cloud_bot.EDIT_PREVIEW_DRAFTS[token] = original
+        body = response.body.decode()
+        self.assertIn('sandbox="allow-scripts allow-forms"', body)
+        self.assertIn('referrerpolicy="no-referrer"', body)
+        self.assertIn('src="/preview-content/preview-isolation-test"', body)
+
+
+class PreviewSaveRollbackTests(unittest.IsolatedAsyncioTestCase):
+    async def test_metadata_failure_restores_previous_published_html(self):
+        from unittest.mock import AsyncMock, call
+        project = {
+            "site_id": "app_rollback1", "user_id": 12345, "title": "Before",
+            "type": "store", "updated_at": 10,
+        }
+        draft = {
+            "html": "<html>new</html>",
+            "data": {"title": "After", "type": "store"},
+            "site_id": "app_rollback1", "user_id": 12345,
+            "base_updated_at": 10, "saving": False,
+            "expires_at": 9999999999,
+        }
+        cloud_bot.EDIT_PREVIEW_DRAFTS["rollback-token"] = draft
+
+        class FakeQuery:
+            data = "editpreview:save:rollback-token"
+            from_user = type("User", (), {"id": 12345})()
+            answer = AsyncMock()
+            edit_message_text = AsyncMock()
+
+        update = type("Update", (), {"callback_query": FakeQuery()})()
+        try:
+            with (
+                patch.object(cloud_bot, "is_telegram_owner", return_value=True),
+                patch.object(cloud_bot, "load_saved_projects", return_value=[project]),
+                patch.object(cloud_bot, "download_site_from_supabase", return_value="<html>old</html>"),
+                patch.object(cloud_bot, "upload_site_to_supabase") as upload,
+                patch.object(cloud_bot, "write_site_file_atomic") as write_local,
+                patch.object(cloud_bot, "save_saved_projects", side_effect=RuntimeError("metadata unavailable")),
+            ):
+                await cloud_bot.tg_edit_preview_callback(update, None)
+                self.assertEqual(
+                    upload.call_args_list,
+                    [call("app_rollback1", "<html>new</html>"), call("app_rollback1", "<html>old</html>")],
+                )
+                write_local.assert_called_once_with("app_rollback1", "<html>old</html>")
+                self.assertTrue(draft["saving"] is False)
+                self.assertIn("Could not complete the update", FakeQuery.edit_message_text.await_args.args[0])
+        finally:
+            cloud_bot.EDIT_PREVIEW_DRAFTS.pop("rollback-token", None)
