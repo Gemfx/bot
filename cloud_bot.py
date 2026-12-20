@@ -81,6 +81,24 @@ MINING_BOT_USERNAMES = [b.strip() for b in os.getenv("MINING_BOT_USERNAME", "@Ul
 STATUS_COMMAND = "/claim"
 MINING_STATUS_STORE = {}
 EDIT_PREVIEW_DRAFTS = {}
+
+
+def prune_edit_preview_drafts(now: float | None = None, max_entries: int = 100) -> None:
+    """Remove expired previews and bound memory used by abandoned edit drafts."""
+    current_time = time.time() if now is None else now
+    for token, draft in list(EDIT_PREVIEW_DRAFTS.items()):
+        if not draft.get("saving") and draft.get("expires_at", 0) < current_time:
+            EDIT_PREVIEW_DRAFTS.pop(token, None)
+    excess = len(EDIT_PREVIEW_DRAFTS) - max(1, int(max_entries))
+    if excess > 0:
+        removable = sorted(
+            ((draft.get("expires_at", 0), token) for token, draft in EDIT_PREVIEW_DRAFTS.items()
+             if not draft.get("saving")),
+            key=lambda item: item[0],
+        )
+        for _, token in removable[:excess]:
+            EDIT_PREVIEW_DRAFTS.pop(token, None)
+
 GENERATED_SITES_DIR = os.getenv("GENERATED_SITES_DIR", "generated_sites")
 os.makedirs(GENERATED_SITES_DIR, exist_ok=True)
 PROJECTS_INDEX_PATH = os.path.join(GENERATED_SITES_DIR, "projects.json")
@@ -1425,6 +1443,7 @@ async def tg_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif field == 'images': data['images'] = images
     elif field == 'color': data['theme_hex'] = value; data['theme'] = 'custom'
     html_code = render_interactive_webapp(data)
+    prune_edit_preview_drafts()
     token = uuid.uuid4().hex
     EDIT_PREVIEW_DRAFTS[token] = {'html': html_code, 'data': data, 'site_id': site_id, 'user_id': int(user_id), 'base_updated_at': project.get('updated_at'), 'saving': False, 'expires_at': time.time() + 900}
     base_url = os.getenv('RENDER_EXTERNAL_URL', 'https://your-app-name.onrender.com').rstrip('/')
