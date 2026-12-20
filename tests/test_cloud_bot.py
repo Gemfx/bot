@@ -899,3 +899,47 @@ class PreviewIframeIsolationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('sandbox="allow-scripts allow-forms"', body)
         self.assertIn('referrerpolicy="no-referrer"', body)
         self.assertIn('src="/preview-content/preview-isolation-test"', body)
+
+
+class PreviewSaveRollbackTests(unittest.IsolatedAsyncioTestCase):
+    async def test_metadata_failure_restores_previous_published_html(self):
+        from unittest.mock import AsyncMock, call
+        project = {
+            "site_id": "app_rollback1", "user_id": 12345, "title": "Before",
+            "type": "store", "updated_at": 10,
+        }
+        draft = {
+            "html": "<html>new</html>",
+            "data": {"title": "After", "type": "store"},
+            "site_id": "app_rollback1", "user_id": 12345,
+            "base_updated_at": 10, "saving": False,
+            "expires_at": 9999999999,
+        }
+        cloud_bot.EDIT_PREVIEW_DRAFTS["rollback-token"] = draft
+
+        class FakeQuery:
+            data = "editpreview:save:rollback-token"
+            from_user = type("User", (), {"id": 12345})()
+            answer = AsyncMock()
+            edit_message_text = AsyncMock()
+
+        update = type("Update", (), {"callback_query": FakeQuery()})()
+        try:
+            with (
+                patch.object(cloud_bot, "is_telegram_owner", return_value=True),
+                patch.object(cloud_bot, "load_saved_projects", return_value=[project]),
+                patch.object(cloud_bot, "download_site_from_supabase", return_value="<html>old</html>"),
+                patch.object(cloud_bot, "upload_site_to_supabase") as upload,
+                patch.object(cloud_bot, "write_site_file_atomic") as write_local,
+                patch.object(cloud_bot, "save_saved_projects", side_effect=RuntimeError("metadata unavailable")),
+            ):
+                await cloud_bot.tg_edit_preview_callback(update, None)
+                self.assertEqual(
+                    upload.call_args_list,
+                    [call("app_rollback1", "<html>new</html>"), call("app_rollback1", "<html>old</html>")],
+                )
+                write_local.assert_called_once_with("app_rollback1", "<html>old</html>")
+                self.assertTrue(draft["saving"] is False)
+                self.assertIn("Could not complete the update", FakeQuery.edit_message_text.await_args.args[0])
+        finally:
+            cloud_bot.EDIT_PREVIEW_DRAFTS.pop("rollback-token", None)
