@@ -1421,19 +1421,46 @@ async def tg_edit_preview_callback(update: Update, context: ContextTypes.DEFAULT
         return
     if not project:
         EDIT_PREVIEW_DRAFTS.pop(token, None); await query.edit_message_text('Saved Mini-App not found. Nothing was changed.'); return
+    old_project_list = json.loads(json.dumps(project_list, ensure_ascii=False))
+    old_html = None
+    remote_html_updated = False
+    metadata_updated = False
     try:
+        # Capture the current published HTML before changing either durable object.
+        old_html = await asyncio.to_thread(download_site_from_supabase, draft['site_id'])
         await asyncio.to_thread(upload_site_to_supabase, draft['site_id'], draft['html'])
-        await asyncio.to_thread(write_site_file_atomic, draft['site_id'], draft['html'])
-        project['title'] = str(draft['data'].get('title', 'Untitled'))[:100]; project['type'] = str(draft['data'].get('type', 'store'))[:30]
-        project['build_data'] = draft['data']; project['updated_at'] = int(time.time())
+        remote_html_updated = True
+        project['title'] = str(draft['data'].get('title', 'Untitled'))[:100]
+        project['type'] = str(draft['data'].get('type', 'store'))[:30]
+        project['build_data'] = draft['data']
+        project['updated_at'] = int(time.time())
+        # Persist and verify project metadata before replacing the local serving cache.
         save_saved_projects(project_list)
+        metadata_updated = True
+        await asyncio.to_thread(write_site_file_atomic, draft['site_id'], draft['html'])
         EDIT_PREVIEW_DRAFTS.pop(token, None)
         live_url = os.getenv('RENDER_EXTERNAL_URL', 'https://your-app-name.onrender.com').rstrip('/') + f"/apps/{draft['site_id']}"
-        await query.edit_message_text(f"Changes saved successfully. Your existing website URL is unchanged:\n{live_url}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('Open updated Mini-App', web_app={'url': live_url})], [InlineKeyboardButton('Open in browser', url=live_url)]]))
+        await query.edit_message_text(f"Changes saved successfully. Your existing website URL is unchanged:\\n{live_url}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('Open updated Mini-App', web_app={'url': live_url})], [InlineKeyboardButton('Open in browser', url=live_url)]]))
     except Exception as exc:
+        rollback_errors = []
+        if remote_html_updated and old_html is not None:
+            try:
+                await asyncio.to_thread(upload_site_to_supabase, draft['site_id'], old_html)
+            except Exception as rollback_exc:
+                rollback_errors.append(f"HTML rollback: {type(rollback_exc).__name__}")
+        if metadata_updated:
+            try:
+                save_saved_projects(old_project_list)
+            except Exception as rollback_exc:
+                rollback_errors.append(f"metadata rollback: {type(rollback_exc).__name__}")
+        if old_html is not None:
+            try:
+                await asyncio.to_thread(write_site_file_atomic, draft['site_id'], old_html)
+            except Exception as rollback_exc:
+                rollback_errors.append(f"local cache rollback: {type(rollback_exc).__name__}")
         draft['saving'] = False
-        print(f"[!] Mini-App preview save failed for {draft['site_id']}: {exc}")
-        await query.edit_message_text('Could not save the changes. Your previous saved website has been kept. You can try saving again from this preview.')
+        print(f"[!] Mini-App preview save failed for {draft['site_id']}: {type(exc).__name__}; rollback issues: {', '.join(rollback_errors) or 'none'}")
+        await query.edit_message_text('Could not complete the update. The previous website and project data were restored where possible. You can try saving again from this preview.')
 
 async def tg_edit_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
