@@ -159,6 +159,16 @@ class MiniAppSafetyTests(unittest.TestCase):
         self.assertIn('"@type": "BreadcrumbList"', rendered)
         self.assertIn('"position": 2, "name": "Services"', rendered)
 
+    def test_home_page_uses_one_canonical_url_and_breadcrumb_target(self):
+        html = '<html><head><title>Demo</title><meta name="description" content="A demo site"></head><body><main id="home"></main></body></html>'
+        root_url = "https://example.com/apps/demo_123"
+        home = cloud_bot.render_site_page(html, "demo_123", "home", root_url)
+        services = cloud_bot.render_site_page(html, "demo_123", "services", root_url + "/services")
+        self.assertIn(f'<link rel="canonical" href="{root_url}">', home)
+        self.assertIn(f'<a href="/apps/demo_123">{ "Home" }</a>', services)
+        self.assertIn(f'"name": "Home", "item": "{root_url}"', services)
+        self.assertNotIn(root_url + "/home", services)
+
     def test_generated_site_sitemap_lists_all_public_pages(self):
         sitemap = cloud_bot.build_site_sitemap("demo_123", "https://example.com/")
         self.assertIn("<urlset", sitemap)
