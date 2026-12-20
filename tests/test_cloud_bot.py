@@ -880,3 +880,21 @@ class PublicWebsiteOriginTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(cloud_bot.HTTPException) as raised:
                 await cloud_bot.serve_generated_site_sitemap("app_safe123", request)
         self.assertEqual(raised.exception.status_code, 503)
+
+
+class PreviewIframeIsolationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_preview_iframe_is_sandboxed_and_sends_no_referrer(self):
+        token = "preview-isolation-test"
+        original = cloud_bot.EDIT_PREVIEW_DRAFTS.get(token)
+        cloud_bot.EDIT_PREVIEW_DRAFTS[token] = {"html": "<html><body>preview</body></html>", "expires_at": cloud_bot.time.time() + 60}
+        try:
+            response = await cloud_bot.serve_edit_preview(token)
+        finally:
+            if original is None:
+                cloud_bot.EDIT_PREVIEW_DRAFTS.pop(token, None)
+            else:
+                cloud_bot.EDIT_PREVIEW_DRAFTS[token] = original
+        body = response.body.decode()
+        self.assertIn('sandbox="allow-scripts allow-forms"', body)
+        self.assertIn('referrerpolicy="no-referrer"', body)
+        self.assertIn('src="/preview-content/preview-isolation-test"', body)
