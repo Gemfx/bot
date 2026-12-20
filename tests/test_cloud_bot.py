@@ -568,6 +568,17 @@ class WebsiteRequestEndpointTests(unittest.IsolatedAsyncioTestCase):
 
 
 class FailedBuildCleanupTests(unittest.TestCase):
+    def test_optional_image_cleanup_removes_partially_uploaded_image(self):
+        with patch.object(cloud_bot, "supabase_storage_request") as storage:
+            cloud_bot.cleanup_site_image("app_image01")
+        storage.assert_called_once_with("DELETE", "sites/app_image01.jpg")
+
+    def test_optional_image_cleanup_rejects_invalid_site_id(self):
+        with patch.object(cloud_bot, "supabase_storage_request") as storage:
+            with self.assertRaises(ValueError):
+                cloud_bot.cleanup_site_image("../invalid")
+            storage.assert_not_called()
+
     def test_cleanup_removes_cloud_html_and_image_and_local_file(self):
         import tempfile
         from pathlib import Path
