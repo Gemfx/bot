@@ -1096,6 +1096,20 @@ class TelegramWebhookEndpointTests(unittest.IsolatedAsyncioTestCase):
         parse_update.assert_called_once_with({"update_id": 123}, app.bot)
         app.update_queue.put.assert_awaited_once_with(update)
 
+    async def test_webhook_rejects_malformed_update_missing_required_field(self):
+        from unittest.mock import AsyncMock
+        app = type("App", (), {"bot": object(), "update_queue": AsyncMock()})()
+        with (
+            patch.object(cloud_bot, "TELEGRAM_UPDATE_MODE", "webhook"),
+            patch.object(cloud_bot, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret"),
+            patch.object(cloud_bot, "tg_app_global", app),
+            patch.object(cloud_bot.Update, "de_json", side_effect=KeyError("update_id")),
+        ):
+            with self.assertRaises(cloud_bot.HTTPException) as raised:
+                await cloud_bot.telegram_webhook(self.make_request())
+        self.assertEqual(raised.exception.status_code, 400)
+        app.update_queue.put.assert_not_awaited()
+
     async def test_webhook_rejects_invalid_json(self):
         from unittest.mock import AsyncMock
         app = type("App", (), {"bot": object(), "update_queue": AsyncMock()})()
