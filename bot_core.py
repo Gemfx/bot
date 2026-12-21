@@ -30,6 +30,7 @@ from discord.ext import commands as discord_commands
 
 # Google GenAI SDK
 from google import genai
+import social_media_manager as social_manager
 
 load_dotenv()
 
@@ -866,3 +867,10 @@ if __name__ == "__main__":
             raise ValueError("BOT_MODE must be either 'full' or 'discord'.")
     except KeyboardInterrupt:
         print("\n[-] Shutting down bot engine.")
+
+@discord_bot.command(name="sm")
+async def discord_social_media(ctx, *, command_args: str = ""):
+    """Manage a private social media workspace and content approval queue."""
+    args = command_args.split() if command_args else []
+    result = social_manager.handle_command("discord", ctx.author.id, args)
+    await ctx.send(result[:1900])
