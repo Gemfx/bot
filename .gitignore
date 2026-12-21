@@ -5,3 +5,4 @@
 *.session-journal
 __pycache__/
 *.py[cod]
+social_media.db
