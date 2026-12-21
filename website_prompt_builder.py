@@ -62,7 +62,7 @@ def parse_website_prompt(prompt: str) -> dict:
     if not isinstance(data, dict):
         raise ValueError("The AI returned an invalid website brief. Please try again.")
     title = re.sub(r"\s+", " ", str(data.get("title") or "My Website")).strip()[:100]
-    desc = re.sub(r"\\s+", " ", str(data.get("desc") or "A website built around your idea.")).strip()[:500]
+    desc = re.sub(r"\s+", " ", str(data.get("desc") or "A website built around your idea.")).strip()[:500]
     app_type = str(data.get("type") or "custom").strip().lower()
     if app_type not in ALLOWED_TYPES:
         app_type = "custom"
@@ -80,7 +80,7 @@ def parse_website_prompt(prompt: str) -> dict:
         raw_items = []
     items = []
     for item in raw_items[:60]:
-        value = re.sub(r"\\s+", " ", str(item)).strip()[:180]
+        value = re.sub(r"\s+", " ", str(item)).strip()[:180]
         if value and value not in items:
             items.append(value)
 
