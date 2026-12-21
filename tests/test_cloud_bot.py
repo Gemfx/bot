@@ -1041,3 +1041,93 @@ class PreviewSaveRollbackTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("Could not complete the update", FakeQuery.edit_message_text.await_args.args[0])
         finally:
             cloud_bot.EDIT_PREVIEW_DRAFTS.pop("rollback-token", None)
+
+
+class TelegramWebhookEndpointTests(unittest.IsolatedAsyncioTestCase):
+    def make_request(self, body=b'{"update_id":123}', secret="test-webhook-secret"):
+        from starlette.requests import Request
+
+        headers = [(b"content-type", b"application/json")]
+        if secret is not None:
+            headers.append((b"x-telegram-bot-api-secret-token", secret.encode("ascii")))
+
+        async def receive():
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": cloud_bot.TELEGRAM_WEBHOOK_PATH,
+            "headers": headers,
+            "query_string": b"",
+            "server": ("testserver", 443),
+            "client": ("127.0.0.1", 12345),
+            "scheme": "https",
+        }
+        return Request(scope, receive)
+
+    async def test_webhook_rejects_requests_when_mode_is_not_enabled(self):
+        with patch.object(cloud_bot, "TELEGRAM_UPDATE_MODE", "polling"):
+            with self.assertRaises(cloud_bot.HTTPException) as raised:
+                await cloud_bot.telegram_webhook(self.make_request())
+        self.assertEqual(raised.exception.status_code, 404)
+
+    async def test_webhook_rejects_invalid_secret_without_queueing_update(self):
+        from unittest.mock import AsyncMock
+        app = type("App", (), {"bot": object(), "update_queue": AsyncMock()})()
+        with patch.object(cloud_bot, "TELEGRAM_UPDATE_MODE", "webhook"), \
+             patch.object(cloud_bot, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret"), \
+             patch.object(cloud_bot, "tg_app_global", app):
+            with self.assertRaises(cloud_bot.HTTPException) as raised:
+                await cloud_bot.telegram_webhook(self.make_request(secret="wrong-secret"))
+        self.assertEqual(raised.exception.status_code, 403)
+        app.update_queue.put.assert_not_awaited()
+
+    async def test_webhook_parses_and_queues_valid_update(self):
+        from unittest.mock import AsyncMock
+        update = object()
+        app = type("App", (), {"bot": object(), "update_queue": AsyncMock()})()
+        with patch.object(cloud_bot, "TELEGRAM_UPDATE_MODE", "webhook"), \
+             patch.object(cloud_bot, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret"), \
+             patch.object(cloud_bot, "tg_app_global", app), \
+             patch.object(cloud_bot.Update, "de_json", return_value=update) as parse_update:
+            response = await cloud_bot.telegram_webhook(self.make_request())
+        self.assertEqual(response, {"ok": True})
+        parse_update.assert_called_once_with({"update_id": 123}, app.bot)
+        app.update_queue.put.assert_awaited_once_with(update)
+
+    async def test_webhook_rejects_malformed_update_missing_required_field(self):
+        from unittest.mock import AsyncMock
+        app = type("App", (), {"bot": object(), "update_queue": AsyncMock()})()
+        with (
+            patch.object(cloud_bot, "TELEGRAM_UPDATE_MODE", "webhook"),
+            patch.object(cloud_bot, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret"),
+            patch.object(cloud_bot, "tg_app_global", app),
+            patch.object(cloud_bot.Update, "de_json", side_effect=KeyError("update_id")),
+        ):
+            with self.assertRaises(cloud_bot.HTTPException) as raised:
+                await cloud_bot.telegram_webhook(self.make_request())
+        self.assertEqual(raised.exception.status_code, 400)
+        app.update_queue.put.assert_not_awaited()
+
+    async def test_webhook_rejects_invalid_json(self):
+        from unittest.mock import AsyncMock
+        app = type("App", (), {"bot": object(), "update_queue": AsyncMock()})()
+        with patch.object(cloud_bot, "TELEGRAM_UPDATE_MODE", "webhook"), \
+             patch.object(cloud_bot, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret"), \
+             patch.object(cloud_bot, "tg_app_global", app):
+            with self.assertRaises(cloud_bot.HTTPException) as raised:
+                await cloud_bot.telegram_webhook(self.make_request(body=b"not-json"))
+        self.assertEqual(raised.exception.status_code, 400)
+        app.update_queue.put.assert_not_awaited()
+
+    async def test_webhook_rejects_oversized_payload(self):
+        from unittest.mock import AsyncMock
+        app = type("App", (), {"bot": object(), "update_queue": AsyncMock()})()
+        with patch.object(cloud_bot, "TELEGRAM_UPDATE_MODE", "webhook"), \
+             patch.object(cloud_bot, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret"), \
+             patch.object(cloud_bot, "tg_app_global", app):
+            with self.assertRaises(cloud_bot.HTTPException) as raised:
+                await cloud_bot.telegram_webhook(self.make_request(body=b"x" * 1_048_577))
+        self.assertEqual(raised.exception.status_code, 413)
+        app.update_queue.put.assert_not_awaited()

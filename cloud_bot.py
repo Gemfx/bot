@@ -6,6 +6,7 @@ import time
 import asyncio
 import json
 import base64
+import hmac
 from urllib.parse import urlparse
 from contextlib import asynccontextmanager
 
@@ -58,6 +59,9 @@ def resolve_telegram_bot_token(environ=None):
 
 
 TELEGRAM_TOKEN = resolve_telegram_bot_token()
+TELEGRAM_UPDATE_MODE = os.getenv("TELEGRAM_UPDATE_MODE", "polling").strip().lower()
+TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
+TELEGRAM_WEBHOOK_PATH = "/telegram/webhook"
 ALLOWED_USERS = [x.strip() for x in os.getenv("ALLOWED_USERS", "").split(",") if x.strip()]
 
 TELEGRAM_OWNER_IDS = set(ALLOWED_USERS)
@@ -330,7 +334,38 @@ async def lifespan(app: FastAPI):
             BotCommand("help", "Show Commands"),
         ]
         await tg_app_global.bot.set_my_commands(tg_menu)
-        await tg_app_global.updater.start_polling(drop_pending_updates=True)
+
+        if TELEGRAM_UPDATE_MODE == "webhook":
+            webhook_base = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+            parsed_webhook_base = urlparse(webhook_base)
+            if (
+                parsed_webhook_base.scheme.lower() != "https"
+                or not parsed_webhook_base.hostname
+                or parsed_webhook_base.username
+                or parsed_webhook_base.password
+                or parsed_webhook_base.query
+                or parsed_webhook_base.fragment
+            ):
+                raise RuntimeError("TELEGRAM_UPDATE_MODE=webhook requires a valid HTTPS RENDER_EXTERNAL_URL.")
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", TELEGRAM_WEBHOOK_SECRET):
+                raise RuntimeError("TELEGRAM_WEBHOOK_SECRET must contain 1-256 letters, numbers, underscores or hyphens.")
+            webhook_url = f"{webhook_base}{TELEGRAM_WEBHOOK_PATH}"
+            await tg_app_global.bot.set_webhook(
+                url=webhook_url,
+                secret_token=TELEGRAM_WEBHOOK_SECRET,
+                allowed_updates=Update.ALL_TYPES,
+                drop_pending_updates=False,
+                max_connections=10,
+            )
+            print("[+] Telegram webhook configured.")
+        elif TELEGRAM_UPDATE_MODE == "polling":
+            # Webhooks and getUpdates are mutually exclusive. Remove any
+            # previously registered webhook while preserving pending updates.
+            await tg_app_global.bot.delete_webhook(drop_pending_updates=False)
+            await tg_app_global.updater.start_polling(drop_pending_updates=False)
+            print("[+] Telegram long polling started.")
+        else:
+            raise RuntimeError("TELEGRAM_UPDATE_MODE must be either 'polling' or 'webhook'.")
 
     # Optional Discord companion. It shares this service process; on Render Free,
     # the web service may sleep, so Discord availability is not guaranteed.
@@ -378,11 +413,53 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             print(f"[!] Discord companion stopped: {e}")
     if tg_app_global:
-        await tg_app_global.updater.stop()
+        # A webhook is deliberately left registered during shutdown so Telegram
+        # can deliver updates again when the sleeping service wakes.
+        if tg_app_global.updater and tg_app_global.updater.running:
+            await tg_app_global.updater.stop()
         await tg_app_global.stop()
         await tg_app_global.shutdown()
 
 api_app = FastAPI(title="Cloud Bot & Interactive Web Studio API", lifespan=lifespan)
+
+@api_app.post(TELEGRAM_WEBHOOK_PATH)
+async def telegram_webhook(request: Request):
+    """Receive Telegram updates when webhook mode is explicitly enabled."""
+    if TELEGRAM_UPDATE_MODE != "webhook":
+        raise HTTPException(status_code=404, detail="Telegram webhook mode is not enabled.")
+    if tg_app_global is None:
+        raise HTTPException(status_code=503, detail="Telegram bot is not ready.")
+
+    supplied_secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not supplied_secret or not hmac.compare_digest(supplied_secret, TELEGRAM_WEBHOOK_SECRET):
+        raise HTTPException(status_code=403, detail="Invalid webhook secret.")
+
+    # Read incrementally so oversized requests are rejected before the full
+    # payload is buffered in application memory.
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > 1_048_576:
+            raise HTTPException(status_code=413, detail="Telegram update is too large.")
+    try:
+        payload = json.loads(bytes(body))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise HTTPException(status_code=400, detail="Invalid Telegram update payload.")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Invalid Telegram update payload.")
+
+    try:
+        update = Update.de_json(payload, tg_app_global.bot)
+    except (KeyError, TypeError, ValueError):
+        # Telegram update objects require fields such as update_id. Treat
+        # structurally incomplete payloads as client errors, not server errors.
+        raise HTTPException(status_code=400, detail="Invalid Telegram update payload.")
+
+    # Queue the update so long-running handlers (for example website generation)
+    # do not hold Telegram's webhook request open until they finish.
+    await tg_app_global.update_queue.put(update)
+    return {"ok": True}
+
 
 @api_app.get("/", response_class=JSONResponse)
 def root():
