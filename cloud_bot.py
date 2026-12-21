@@ -31,6 +31,7 @@ from telegram.request import HTTPXRequest
 from telethon import TelegramClient
 from telethon.sessions import StringSession
 from website_image_generation import generate_hero_image_data_uri
+import social_media_manager as social_manager
 
 load_dotenv()
 
@@ -314,6 +315,7 @@ async def lifespan(app: FastAPI):
         tg_app_global.add_handler(CallbackQueryHandler(crypto_coin_callback, pattern=r"^cc:"))
         tg_app_global.add_handler(MessageHandler(filters.StatusUpdate.WEB_APP_DATA, handle_webapp_order))
         tg_app_global.add_handler(CommandHandler(["help", "HELP"], tg_help))
+        tg_app_global.add_handler(CommandHandler(["sm", "SM"], tg_social_media))
         tg_app_global.add_handler(CommandHandler(["crypto", "CRYPTO"], tg_crypto))
         tg_app_global.add_handler(CommandHandler(["myapps", "MYAPPS"], tg_myapps))
         tg_app_global.add_handler(CommandHandler(["edit", "EDIT"], tg_edit))
@@ -331,6 +333,7 @@ async def lifespan(app: FastAPI):
             BotCommand("edit", "Update an existing Mini-App"),
             BotCommand("cancel", "Cancel Current Build"),
             BotCommand("crypto", "Crypto Price Lookup"),
+            BotCommand("sm", "Social Media Manager"),
             BotCommand("help", "Show Commands"),
         ]
         await tg_app_global.bot.set_my_commands(tg_menu)
@@ -2533,6 +2536,39 @@ async def tg_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "ℹ️ `/help` — Show commands",
         parse_mode="Markdown"
     )
+
+async def tg_social_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not user:
+        return await update.effective_message.reply_text("Unable to identify your Telegram account.")
+    args = list(context.args or [])
+    if args and args[0].lower() == "idea":
+        raw = " ".join(args[1:])
+        parts = raw.split("|", 1)
+        head = parts[0].strip().split() if parts else []
+        if len(head) != 2 or len(parts) != 2:
+            return await update.effective_message.reply_text("Usage: /sm idea <brand_id> <platform> | <topic>")
+        brands = social_manager.list_brands("telegram", user.id)
+        brand = next((item for item in brands if item["id"] == head[0]), None)
+        if not brand:
+            return await update.effective_message.reply_text("Brand not found in your workspace.")
+        try:
+            from bot_core import generate_ai_response
+            prompt = (
+                "Write a natural, platform-appropriate social media caption. Avoid invented claims. "
+                f"Brand: {brand['name']}; niche: {brand['niche']}; audience: {brand['audience']}; "
+                f"platform: {head[1]}; topic: {parts[1].strip()}. Return only the caption."
+            )
+            caption = await asyncio.to_thread(generate_ai_response, prompt)
+            if caption.startswith(("AI Error:", "Error:")):
+                return await update.effective_message.reply_text(caption[:3500])
+            draft_id = social_manager.create_draft("telegram", user.id, head[0], head[1], caption)
+            return await update.effective_message.reply_text(f"AI draft saved: {draft_id}. Review it with /sm drafts. It has not been published.")
+        except Exception as exc:
+            return await update.effective_message.reply_text(f"AI draft failed: {type(exc).__name__}. Check the AI configuration.")
+    result = social_manager.handle_command("telegram", user.id, args)
+    await update.effective_message.reply_text(result[:4000])
+
 
 async def tg_crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not allow_command_request("telegram", update.effective_user.id if update.effective_user else None, "crypto"):
