@@ -31,6 +31,7 @@ from telegram.request import HTTPXRequest
 from telethon import TelegramClient
 from telethon.sessions import StringSession
 from website_image_generation import generate_hero_image_data_uri
+import social_media_manager as social_manager
 
 load_dotenv()
 
@@ -314,6 +315,7 @@ async def lifespan(app: FastAPI):
         tg_app_global.add_handler(CallbackQueryHandler(crypto_coin_callback, pattern=r"^cc:"))
         tg_app_global.add_handler(MessageHandler(filters.StatusUpdate.WEB_APP_DATA, handle_webapp_order))
         tg_app_global.add_handler(CommandHandler(["help", "HELP"], tg_help))
+        tg_app_global.add_handler(CommandHandler(["sm", "SM"], tg_social_media))
         tg_app_global.add_handler(CommandHandler(["crypto", "CRYPTO"], tg_crypto))
         tg_app_global.add_handler(CommandHandler(["myapps", "MYAPPS"], tg_myapps))
         tg_app_global.add_handler(CommandHandler(["edit", "EDIT"], tg_edit))
@@ -331,6 +333,7 @@ async def lifespan(app: FastAPI):
             BotCommand("edit", "Update an existing Mini-App"),
             BotCommand("cancel", "Cancel Current Build"),
             BotCommand("crypto", "Crypto Price Lookup"),
+            BotCommand("sm", "Social Media Manager"),
             BotCommand("help", "Show Commands"),
         ]
         await tg_app_global.bot.set_my_commands(tg_menu)
@@ -2533,6 +2536,14 @@ async def tg_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "ℹ️ `/help` — Show commands",
         parse_mode="Markdown"
     )
+
+async def tg_social_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not user:
+        return await update.effective_message.reply_text("Unable to identify your Telegram account.")
+    result = social_manager.handle_command("telegram", user.id, context.args)
+    await update.effective_message.reply_text(result[:4000])
+
 
 async def tg_crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not allow_command_request("telegram", update.effective_user.id if update.effective_user else None, "crypto"):
