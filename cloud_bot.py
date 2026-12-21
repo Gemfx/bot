@@ -1813,13 +1813,13 @@ async def build_step_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if len(item_summary) > 500:
         item_summary = item_summary[:497] + "..."
     summary = (
-        "🔎 **Review your website plan**\n\n"
-        f"**Name:** {build_data['title']}\n"
-        f"**Type:** {build_data['type'].replace('_', ' ').title()}\n"
-        f"**Description:** {build_data['desc']}\n"
-        f"**Sections / offerings:** {item_summary}\n"
-        f"**Theme:** {build_data['theme']}\n"
-        f"**Design:** {build_data['design_style'].title()}\n\n"
+        "🔎 Review your website plan\n\n"
+        f"Name: {build_data['title']}\n"
+        f"Type: {build_data['type'].replace('_', ' ').title()}\n"
+        f"Description: {build_data['desc']}\n"
+        f"Sections / offerings: {item_summary}\n"
+        f"Theme: {build_data['theme']}\n"
+        f"Design: {build_data['design_style'].title()}\n\n"
         "Check this plan before the website is generated."
     )
     keyboard = [
@@ -1827,7 +1827,7 @@ async def build_step_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ["📋 Paste a revised prompt", "🧭 Use guided builder"],
         ["❌ Cancel"],
     ]
-    await status.edit_text(summary, parse_mode="Markdown")
+    await status.edit_text(summary)
     await update.message.reply_text(
         "Choose what you want to do next:",
         reply_markup=ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=True),
