@@ -443,7 +443,9 @@ async def telegram_webhook(request: Request):
 
     try:
         update = Update.de_json(payload, tg_app_global.bot)
-    except (TypeError, ValueError):
+    except (KeyError, TypeError, ValueError):
+        # Telegram update objects require fields such as update_id. Treat
+        # structurally incomplete payloads as client errors, not server errors.
         raise HTTPException(status_code=400, detail="Invalid Telegram update payload.")
 
     # Queue the update so long-running handlers (for example website generation)
