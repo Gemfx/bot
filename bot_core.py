@@ -872,5 +872,28 @@ if __name__ == "__main__":
 async def discord_social_media(ctx, *, command_args: str = ""):
     """Manage a private social media workspace and content approval queue."""
     args = command_args.split() if command_args else []
+    if args and args[0].lower() == "idea":
+        raw = " ".join(args[1:])
+        parts = raw.split("|", 1)
+        head = parts[0].strip().split() if parts else []
+        if len(head) != 2 or len(parts) != 2:
+            return await ctx.send("Usage: !sm idea <brand_id> <platform> | <topic>")
+        brands = social_manager.list_brands("discord", ctx.author.id)
+        brand = next((item for item in brands if item["id"] == head[0]), None)
+        if not brand:
+            return await ctx.send("Brand not found in your workspace.")
+        prompt = (
+            "Write a natural, platform-appropriate social media caption. Avoid invented claims. "
+            f"Brand: {brand['name']}; niche: {brand['niche']}; audience: {brand['audience']}; "
+            f"platform: {head[1]}; topic: {parts[1].strip()}. Return only the caption."
+        )
+        caption = await asyncio.to_thread(generate_ai_response, prompt)
+        if caption.startswith(("AI Error:", "Error:")):
+            return await ctx.send(caption[:1800])
+        try:
+            draft_id = social_manager.create_draft("discord", ctx.author.id, head[0], head[1], caption)
+        except ValueError as exc:
+            return await ctx.send(str(exc))
+        return await ctx.send(f"AI draft saved: {draft_id}. Review it with !sm drafts. It has not been published.")
     result = social_manager.handle_command("discord", ctx.author.id, args)
     await ctx.send(result[:1900])
