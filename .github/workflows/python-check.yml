@@ -4,7 +4,8 @@ on:
   pull_request:
     branches: [main, security/owner-access-phase1]
   push:
-    branches: [security/owner-access-phase1, feature/website-builder-upgrades]
+    branches: [security/owner-access-phase1, feature/website-builder-upgrades, feature/telegram-webhook-render-free]
+  workflow_dispatch:
 
 jobs:
   compile-and-import:
