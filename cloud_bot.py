@@ -359,6 +359,9 @@ async def lifespan(app: FastAPI):
             )
             print("[+] Telegram webhook configured.")
         elif TELEGRAM_UPDATE_MODE == "polling":
+            # Webhooks and getUpdates are mutually exclusive. Remove any
+            # previously registered webhook while preserving pending updates.
+            await tg_app_global.bot.delete_webhook(drop_pending_updates=False)
             await tg_app_global.updater.start_polling(drop_pending_updates=False)
             print("[+] Telegram long polling started.")
         else:
