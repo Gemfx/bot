@@ -249,13 +249,13 @@ def handle_command(platform, user_id, args):
             return "\n".join(f"{r['id']} — {r['name']}" for r in rows) or "No brands yet. Use /sm brandadd <name>."
         if action == "draft":
             raw = " ".join(rest)
-            parts = [part.strip() for part in raw.split("|", 2)]
-            if len(parts) != 3:
+            parts = [part.strip() for part in raw.split("|", 1)]
+            if len(parts) != 2:
                 return "Usage: /sm draft <brand_id> <platform> | <caption>"
             head = parts[0].split()
             if len(head) != 2:
                 return "Usage: /sm draft <brand_id> <platform> | <caption>"
-            draft_id = create_draft(platform, user_id, head[0], head[1], parts[1] + " | " + parts[2])
+            draft_id = create_draft(platform, user_id, head[0], head[1], parts[1])
             return f"Draft saved as {draft_id}. It has NOT been published. Use /sm submit {draft_id}."
         if action == "drafts":
             rows = list_drafts(platform, user_id)
