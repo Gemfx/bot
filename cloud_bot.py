@@ -1827,15 +1827,18 @@ async def build_step_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ["📋 Paste a revised prompt", "🧭 Use guided builder"],
         ["❌ Cancel"],
     ]
-    await status.edit_text(
-        summary,
+    await status.edit_text(summary, parse_mode="Markdown")
+    await update.message.reply_text(
+        "Choose what you want to do next:",
         reply_markup=ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=True),
-        parse_mode="Markdown",
     )
     return STEP_PROMPT_REVIEW
 
 
 async def build_step_prompt_review(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        await update.effective_message.reply_text("The prompt-based Website Builder is available to the bot owner only.")
+        return ConversationHandler.END
     choice = (update.message.text or "").strip()
     if choice == "🚀 Generate website":
         build_data = context.user_data.get("build_data")
