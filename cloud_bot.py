@@ -431,11 +431,15 @@ async def telegram_webhook(request: Request):
     if not supplied_secret or not hmac.compare_digest(supplied_secret, TELEGRAM_WEBHOOK_SECRET):
         raise HTTPException(status_code=403, detail="Invalid webhook secret.")
 
-    body = await request.body()
-    if len(body) > 1_048_576:
-        raise HTTPException(status_code=413, detail="Telegram update is too large.")
+    # Read incrementally so oversized requests are rejected before the full
+    # payload is buffered in application memory.
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > 1_048_576:
+            raise HTTPException(status_code=413, detail="Telegram update is too large.")
     try:
-        payload = json.loads(body)
+        payload = json.loads(bytes(body))
     except (json.JSONDecodeError, UnicodeDecodeError):
         raise HTTPException(status_code=400, detail="Invalid Telegram update payload.")
     if not isinstance(payload, dict):
