@@ -2541,7 +2541,32 @@ async def tg_social_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     if not user:
         return await update.effective_message.reply_text("Unable to identify your Telegram account.")
-    result = social_manager.handle_command("telegram", user.id, context.args)
+    args = list(context.args or [])
+    if args and args[0].lower() == "idea":
+        raw = " ".join(args[1:])
+        parts = raw.split("|", 1)
+        head = parts[0].strip().split() if parts else []
+        if len(head) != 2 or len(parts) != 2:
+            return await update.effective_message.reply_text("Usage: /sm idea <brand_id> <platform> | <topic>")
+        brands = social_manager.list_brands("telegram", user.id)
+        brand = next((item for item in brands if item["id"] == head[0]), None)
+        if not brand:
+            return await update.effective_message.reply_text("Brand not found in your workspace.")
+        try:
+            from bot_core import generate_ai_response
+            prompt = (
+                "Write a natural, platform-appropriate social media caption. Avoid invented claims. "
+                f"Brand: {brand['name']}; niche: {brand['niche']}; audience: {brand['audience']}; "
+                f"platform: {head[1]}; topic: {parts[1].strip()}. Return only the caption."
+            )
+            caption = await asyncio.to_thread(generate_ai_response, prompt)
+            if caption.startswith(("AI Error:", "Error:")):
+                return await update.effective_message.reply_text(caption[:3500])
+            draft_id = social_manager.create_draft("telegram", user.id, head[0], head[1], caption)
+            return await update.effective_message.reply_text(f"AI draft saved: {draft_id}. Review it with /sm drafts. It has not been published.")
+        except Exception as exc:
+            return await update.effective_message.reply_text(f"AI draft failed: {type(exc).__name__}. Check the AI configuration.")
+    result = social_manager.handle_command("telegram", user.id, args)
     await update.effective_message.reply_text(result[:4000])
 
 
