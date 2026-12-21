@@ -32,6 +32,7 @@ from telethon import TelegramClient
 from telethon.sessions import StringSession
 from website_image_generation import generate_hero_image_data_uri
 import social_media_manager as social_manager
+from website_prompt_builder import parse_website_prompt
 
 load_dotenv()
 
@@ -252,7 +253,7 @@ SITE_REQUEST_IDEMPOTENCY = {}
 COINGECKO_COIN_CATALOGUE = []
 COINGECKO_CATALOGUE_FETCHED_AT = 0
 
-STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME, STEP_STYLE = range(6)
+STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME, STEP_STYLE, STEP_PROMPT, STEP_PROMPT_REVIEW = range(8)
 
 DYNAMIC_CONFIG = {
     "polling_interval": 900,
@@ -303,6 +304,8 @@ async def lifespan(app: FastAPI):
                 STEP_ITEMS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
                 STEP_THEME: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_theme)],
                 STEP_STYLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_style)],
+                STEP_PROMPT: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt)],
+                STEP_PROMPT_REVIEW: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_review)],
             },
             fallbacks=[CommandHandler(["cancel", "CANCEL"], build_cancel)],
         )
@@ -1773,6 +1776,7 @@ async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ["💻 SaaS / Web App", "💪 Fitness / Wellness"],
         ["📰 Blog / Magazine", "📈 Crypto / Staking"],
         ["✨ Custom Website"],
+        ["📋 Paste a Website Prompt"],
     ]
     await update.message.reply_text(
         "🛠 **Interactive Mini-App Builder (Step 1 of 5)**\n\n"
@@ -1783,8 +1787,92 @@ async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
     return STEP_TYPE
 
+async def build_step_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        await update.effective_message.reply_text("The prompt-based Website Builder is available to the bot owner only.")
+        return ConversationHandler.END
+    prompt = (update.message.text or "").strip()
+    if len(prompt) < 20 or len(prompt) > 12000:
+        await update.message.reply_text("Please paste a website prompt between 20 and 12,000 characters.")
+        return STEP_PROMPT
+    status = await update.message.reply_text("🧠 Reading your prompt and preparing the website plan...")
+    try:
+        build_data = await asyncio.to_thread(parse_website_prompt, prompt)
+    except Exception as exc:
+        print(f"[!] Website prompt parsing failed: {type(exc).__name__}")
+        await status.edit_text(
+            "I couldn't interpret that prompt. Please check that Gemini is configured, then try again or use the guided builder."
+        )
+        return STEP_PROMPT
+    context.user_data["build_data"] = build_data
+    items = build_data.get("items", [])
+    if isinstance(items, str):
+        item_summary = items or "Not specified"
+    else:
+        item_summary = ", ".join(items[:12]) if items else "Not specified"
+    if len(item_summary) > 500:
+        item_summary = item_summary[:497] + "..."
+    summary = (
+        "🔎 Review your website plan\n\n"
+        f"Name: {build_data['title']}\n"
+        f"Type: {build_data['type'].replace('_', ' ').title()}\n"
+        f"Description: {build_data['desc']}\n"
+        f"Sections / offerings: {item_summary}\n"
+        f"Theme: {build_data['theme']}\n"
+        f"Design: {build_data['design_style'].title()}\n\n"
+        "Check this plan before the website is generated."
+    )
+    keyboard = [
+        ["🚀 Generate website"],
+        ["📋 Paste a revised prompt", "🧭 Use guided builder"],
+        ["❌ Cancel"],
+    ]
+    await status.edit_text(summary)
+    await update.message.reply_text(
+        "Choose what you want to do next:",
+        reply_markup=ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=True),
+    )
+    return STEP_PROMPT_REVIEW
+
+
+async def build_step_prompt_review(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        await update.effective_message.reply_text("The prompt-based Website Builder is available to the bot owner only.")
+        return ConversationHandler.END
+    choice = (update.message.text or "").strip()
+    if choice == "🚀 Generate website":
+        build_data = context.user_data.get("build_data")
+        if not isinstance(build_data, dict) or not build_data.get("title") or not build_data.get("desc"):
+            await update.message.reply_text("Your website plan is missing required details. Please paste the prompt again.")
+            return STEP_PROMPT
+        return await publish_built_site(update, context)
+    if choice == "📋 Paste a revised prompt":
+        context.user_data["build_data"] = {}
+        await update.message.reply_text(
+            "Paste your revised website prompt (20–12,000 characters):",
+            reply_markup=ReplyKeyboardRemove(),
+        )
+        return STEP_PROMPT
+    if choice == "🧭 Use guided builder":
+        return await build_start(update, context)
+    if choice == "❌ Cancel":
+        return await build_cancel(update, context)
+    await update.message.reply_text(
+        "Please choose Generate website, Paste a revised prompt, Use guided builder, or Cancel."
+    )
+    return STEP_PROMPT_REVIEW
+
+
 async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chosen = (update.message.text or "").strip()
+    if chosen == "📋 Paste a Website Prompt":
+        await update.message.reply_text(
+            "📋 Paste your complete website prompt here. It can come from ChatGPT, Claude, Gemini, or anywhere else.\n\n"
+            "I’ll turn it into a website plan for you to review before building.\n"
+            "Please keep it between 20 and 12,000 characters. Send /cancel to stop.",
+            reply_markup=ReplyKeyboardRemove(),
+        )
+        return STEP_PROMPT
     if not chosen or len(chosen) > 80:
         await update.message.reply_text("Please enter a website category or idea using no more than 80 characters.")
         return STEP_TYPE
@@ -2527,7 +2615,7 @@ async def tg_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "🤖 **Cloud Bot & Interactive Web Studio**\n\n"
         "🔒 **Owner-only commands**\n"
-        "🛠 `/build` — Launch the Mini-App Builder\n"
+        "🛠 /build — Launch the Mini-App Builder (guided or paste a prompt)\n"
         "📚 `/myapps` — View your saved Mini-Apps\n"
         "✏️ `/edit` — Edit a saved Mini-App\n"
         "❌ `/cancel` — Cancel your active builder wizard\n\n"
