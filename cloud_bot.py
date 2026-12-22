@@ -304,7 +304,7 @@ async def lifespan(app: FastAPI):
                 STEP_ITEMS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
                 STEP_THEME: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_theme)],
                 STEP_STYLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_style)],
-                STEP_PROMPT: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt)],
+                STEP_PROMPT: [MessageHandler(filters.Document.ALL, build_step_prompt_document), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt)],
                 STEP_PROMPT_REVIEW: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_review)],
             },
             fallbacks=[CommandHandler(["cancel", "CANCEL"], build_cancel)],
@@ -1787,15 +1787,12 @@ async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
     return STEP_TYPE
 
-async def build_step_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
-        await update.effective_message.reply_text("The prompt-based Website Builder is available to the bot owner only.")
-        return ConversationHandler.END
-    prompt = (update.message.text or "").strip()
-    if len(prompt) < 20 or len(prompt) > 12000:
-        await update.message.reply_text("Please paste a website prompt between 20 and 12,000 characters.")
+async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE, prompt: str):
+    prompt = (prompt or "").strip()
+    if len(prompt) < 20 or len(prompt) > 50000:
+        await update.effective_message.reply_text("Please provide a website prompt between 20 and 50,000 characters. For long prompts, attach a .txt or .md file.")
         return STEP_PROMPT
-    status = await update.message.reply_text("🧠 Reading your prompt and preparing the website plan...")
+    status = await update.effective_message.reply_text("🧠 Reading your prompt and preparing the website plan...")
     try:
         build_data = await asyncio.to_thread(parse_website_prompt, prompt)
     except Exception as exc:
@@ -1828,11 +1825,40 @@ async def build_step_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ["❌ Cancel"],
     ]
     await status.edit_text(summary)
-    await update.message.reply_text(
+    await update.effective_message.reply_text(
         "Choose what you want to do next:",
         reply_markup=ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=True),
     )
     return STEP_PROMPT_REVIEW
+
+
+async def build_step_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        await update.effective_message.reply_text("The prompt-based Website Builder is available to the bot owner only.")
+        return ConversationHandler.END
+    return await _process_website_prompt(update, context, update.message.text or "")
+
+
+async def build_step_prompt_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        await update.effective_message.reply_text("The prompt-based Website Builder is available to the bot owner only.")
+        return ConversationHandler.END
+    document = update.message.document
+    filename = (document.file_name or "").lower()
+    if not filename.endswith((".txt", ".md")):
+        await update.effective_message.reply_text("Please attach your long prompt as a .txt or .md text file.")
+        return STEP_PROMPT
+    if document.file_size and document.file_size > 200000:
+        await update.effective_message.reply_text("That file is too large. Please keep it under 200 KB.")
+        return STEP_PROMPT
+    try:
+        telegram_file = await document.get_file()
+        content = await telegram_file.download_as_bytearray()
+        prompt = bytes(content).decode("utf-8")
+    except (UnicodeDecodeError, Exception) as exc:
+        await update.effective_message.reply_text("I couldn't read that text file. Please save it as UTF-8 .txt or .md and try again.")
+        return STEP_PROMPT
+    return await _process_website_prompt(update, context, prompt)
 
 
 async def build_step_prompt_review(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1849,7 +1875,7 @@ async def build_step_prompt_review(update: Update, context: ContextTypes.DEFAULT
     if choice == "📋 Paste a revised prompt":
         context.user_data["build_data"] = {}
         await update.message.reply_text(
-            "Paste your revised website prompt (20–12,000 characters):",
+            "Paste your revised website prompt (20–50,000 characters), or attach a .txt/.md file:",
             reply_markup=ReplyKeyboardRemove(),
         )
         return STEP_PROMPT
@@ -1869,7 +1895,7 @@ async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(
             "📋 Paste your complete website prompt here. It can come from ChatGPT, Claude, Gemini, or anywhere else.\n\n"
             "I’ll turn it into a website plan for you to review before building.\n"
-            "Please keep it between 20 and 12,000 characters. Send /cancel to stop.",
+            "Please keep it between 20 and 50,000 characters. For prompts over Telegram’s message limit, attach a .txt or .md file. Send /cancel to stop.",
             reply_markup=ReplyKeyboardRemove(),
         )
         return STEP_PROMPT
