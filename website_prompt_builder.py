@@ -21,8 +21,8 @@ def parse_website_prompt(prompt: str) -> dict:
     prompt = str(prompt or "").strip()
     if len(prompt) < 20:
         raise ValueError("Please paste a more detailed website prompt (at least 20 characters).")
-    if len(prompt) > 12000:
-        raise ValueError("Your prompt is too long. Please keep it under 12,000 characters.")
+    if len(prompt) > 50000:
+        raise ValueError("Your prompt is too long. Please keep it under 50,000 characters.")
 
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:

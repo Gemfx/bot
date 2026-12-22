@@ -52,6 +52,10 @@ class WebsitePromptBuilderTests(unittest.TestCase):
         self.assertEqual(result["design_style"], "modern")
         self.assertEqual(result["theme_hex"], "")
 
+    def test_prompt_over_50000_characters_is_rejected_before_calling_ai(self):
+        with self.assertRaises(ValueError):
+            website_prompt_builder.parse_website_prompt("x" * 50001)
+
     def test_short_prompt_is_rejected_before_calling_ai(self):
         with self.assertRaises(ValueError):
             website_prompt_builder.parse_website_prompt("too short")
