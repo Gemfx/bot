@@ -299,9 +299,9 @@ async def lifespan(app: FastAPI):
             entry_points=[CommandHandler(["build", "BUILD"], build_start)],
             states={
                 STEP_TYPE:  [CallbackQueryHandler(build_step_type, pattern=r"^builder:type:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_type)],
-                STEP_TITLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_title)],
-                STEP_DESC:  [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_desc)],
-                STEP_ITEMS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
+                STEP_TITLE: [CallbackQueryHandler(build_step_title, pattern=r"^builder:title:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_title)],
+                STEP_DESC:  [CallbackQueryHandler(build_step_desc, pattern=r"^builder:desc:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_desc)],
+                STEP_ITEMS: [CallbackQueryHandler(build_item_callback, pattern=r"^bi:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
                 STEP_THEME: [CallbackQueryHandler(build_step_theme, pattern=r"^builder:theme:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_theme)],
                 STEP_STYLE: [CallbackQueryHandler(build_step_style, pattern=r"^builder:style:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_style)],
                 STEP_PROMPT: [MessageHandler(filters.Document.ALL, build_step_prompt_document), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt)],
@@ -2411,32 +2411,68 @@ def theme_keyboard():
     return InlineKeyboardMarkup(keyboard)
 
 async def build_step_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chosen_title = (update.message.text or "").strip()
-    if chosen_title == "✍️ Enter my own name":
-        await update.message.reply_text("Type the name you want displayed on your Mini-App:", reply_markup=ReplyKeyboardRemove())
-        return STEP_TITLE
+    if update.callback_query:
+        await update.callback_query.answer()
+        raw = (update.callback_query.data or "").rsplit(":", 1)[-1]
+        if raw == "custom":
+            await update.callback_query.edit_message_text("Enter your website name.")
+            await update.effective_message.reply_text("Type the name you want displayed on your website:")
+            return STEP_TITLE
+        try:
+            index = int(raw)
+            options = context.user_data.get("title_option_values", [])
+            chosen_title = options[index] if 0 <= index < len(options) else ""
+        except (ValueError, IndexError):
+            chosen_title = ""
+        await update.callback_query.edit_message_text(f"Website name selected: {chosen_title}")
+    else:
+        chosen_title = (update.effective_message.text or "").strip()
+        if chosen_title == "✍️ Enter my own name":
+            await update.effective_message.reply_text("Type the name you want displayed on your website:", reply_markup=ReplyKeyboardRemove())
+            return STEP_TITLE
     if not chosen_title or len(chosen_title) > 100:
-        await update.message.reply_text("Please enter a website name between 1 and 100 characters.")
+        await update.effective_message.reply_text("Please enter a website name between 1 and 100 characters.")
         return STEP_TITLE
     context.user_data["build_data"]["title"] = chosen_title
     app_type = context.user_data["build_data"].get("type", "store")
-    keyboard = [[option] for option in DESC_OPTIONS.get(app_type, DESC_OPTIONS["custom"])]
-    keyboard.append(["✍️ Write my own description"])
-    await update.message.reply_text(
-        "📝 **Step 3 of 5: Description / Tagline**\n\nChoose a suggested description, or write your own:",
-        reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
-        parse_mode="Markdown"
+    desc_values = DESC_OPTIONS.get(app_type, DESC_OPTIONS["custom"])
+    context.user_data["desc_option_values"] = desc_values
+    keyboard = [
+        [InlineKeyboardButton(value[:58], callback_data=f"builder:desc:{index}")]
+        for index, value in enumerate(desc_values)
+    ]
+    keyboard.append([InlineKeyboardButton("✍️ Write my own description", callback_data="builder:desc:custom")])
+    await update.effective_message.reply_text(
+        "📝 **Step 3 of 7: Description / Tagline**\n\nChoose a direction or write your own:",
+        reply_markup=InlineKeyboardMarkup(keyboard),
+        parse_mode="Markdown",
     )
     return STEP_DESC
 
+
 async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chosen = (update.message.text or "").strip()
-    if chosen == "✍️ Write my own description":
-        context.user_data["awaiting_custom_desc"] = True
-        await update.message.reply_text("Type your own description or tagline:", reply_markup=ReplyKeyboardRemove())
-        return STEP_DESC
+    if update.callback_query:
+        await update.callback_query.answer()
+        raw = (update.callback_query.data or "").rsplit(":", 1)[-1]
+        if raw == "custom":
+            await update.callback_query.edit_message_text("Write your website description.")
+            await update.effective_message.reply_text("Type your own description or tagline:")
+            return STEP_DESC
+        try:
+            index = int(raw)
+            options = context.user_data.get("desc_option_values", [])
+            chosen = options[index] if 0 <= index < len(options) else ""
+        except (ValueError, IndexError):
+            chosen = ""
+        await update.callback_query.edit_message_text("Website description selected.")
+    else:
+        chosen = (update.effective_message.text or "").strip()
+        if chosen == "✍️ Write my own description":
+            context.user_data["awaiting_custom_desc"] = True
+            await update.effective_message.reply_text("Type your own description or tagline:", reply_markup=ReplyKeyboardRemove())
+            return STEP_DESC
     if not chosen or len(chosen) > 500:
-        await update.message.reply_text("Please enter a description between 1 and 500 characters.")
+        await update.effective_message.reply_text("Please enter a description between 1 and 500 characters.")
         return STEP_DESC
     context.user_data["build_data"]["desc"] = chosen
     context.user_data["awaiting_custom_desc"] = False
@@ -2452,7 +2488,7 @@ async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data["coin_catalogue"] = catalogue
             context.user_data["coin_selected"] = set()
             context.user_data["coin_page"] = 0
-            await update.message.reply_text(
+            await update.effective_message.reply_text(
                 f"🪙 **Step 4 of 5: Choose Crypto Assets**\n\nCoinGecko returned {len(catalogue):,} supported coins and tokens. Select individual assets, or choose **Select All Supported Coins**. Browse using the page buttons.",
                 reply_markup=crypto_coin_keyboard(context),
                 parse_mode="Markdown"
@@ -2467,7 +2503,7 @@ async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
         options = ITEM_OPTIONS.get(app_type, ["Featured service", "About us", "Contact", "Our story", "Why choose us", "Get started"])
     context.user_data["item_selected"] = []
     context.user_data["item_option_values"] = options
-    await update.message.reply_text(
+    await update.effective_message.reply_text(
         f"📦 **Step 4 of 5: {step_label}**\n\nTap as many suggestions as you want. Choose **Add my own** to type your own entries, or **Done selecting** to continue.",
         reply_markup=item_selection_keyboard(context),
         parse_mode="Markdown"
