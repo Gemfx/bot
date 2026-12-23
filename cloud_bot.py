@@ -253,7 +253,7 @@ SITE_REQUEST_IDEMPOTENCY = {}
 COINGECKO_COIN_CATALOGUE = []
 COINGECKO_CATALOGUE_FETCHED_AT = 0
 
-STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME, STEP_STYLE, STEP_PROMPT, STEP_PROMPT_REVIEW = range(8)
+STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME, STEP_STYLE, STEP_PROMPT, STEP_PROMPT_REVIEW, STEP_PROMPT_DETAILS = range(9)
 
 DYNAMIC_CONFIG = {
     "polling_interval": 900,
@@ -306,6 +306,7 @@ async def lifespan(app: FastAPI):
                 STEP_STYLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_style)],
                 STEP_PROMPT: [MessageHandler(filters.Document.ALL, build_step_prompt_document), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt)],
                 STEP_PROMPT_REVIEW: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_review)],
+                STEP_PROMPT_DETAILS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_details)],
             },
             fallbacks=[CommandHandler(["cancel", "CANCEL"], build_cancel)],
         )
@@ -949,7 +950,20 @@ def render_interactive_webapp(data: dict) -> str:
     primary_cta = safe_text(data.get("primary_cta") or "Explore now", "Explore now", 40)
     secondary_cta = safe_text(data.get("secondary_cta") or "Discover more", "Discover more", 40)
     about_title = safe_text(data.get("about_title") or title, title, 100)
-    about_text = safe_text(data.get("about_text") or (desc + " This space is designed to make discovering what we offer simple, clear and enjoyable. Reach out whenever you're ready to take the next step."), desc, 700)
+    about_text = safe_text(data.get("about_text") or desc, desc, 1200)
+    contact_details = data.get("contact_details") if isinstance(data.get("contact_details"), dict) else {}
+    contact_rows = []
+    for label, key in (("Email", "email"), ("Phone", "phone"), ("WhatsApp", "whatsapp"), ("Address", "address"), ("Website", "website")):
+        value = safe_text(contact_details.get(key), "", 240).strip()
+        if value:
+            contact_rows.append(f"<p><strong>{html_lib.escape(label)}:</strong> {html_lib.escape(value)}</p>")
+    social_links = contact_details.get("social_links") if isinstance(contact_details.get("social_links"), list) else []
+    for link in social_links[:12]:
+        value = safe_text(link, "", 240).strip()
+        if value:
+            contact_rows.append(f"<p>{html_lib.escape(value)}</p>")
+    contact_html = "".join(contact_rows) or "<p>Public contact details have not been provided.</p>"
+    forms_requested = data.get("forms_requested") is True
     safe_primary_cta = html_lib.escape(primary_cta)
     safe_secondary_cta = html_lib.escape(secondary_cta)
     safe_about_title = html_lib.escape(about_title)
@@ -1025,7 +1039,7 @@ def render_interactive_webapp(data: dict) -> str:
                 continue
     if not image_urls:
         image_urls = default_image_urls
-    config = json.dumps({"type": app_type, "title": title, "items": items, "images": image_urls}, ensure_ascii=False).replace("<", "\\u003c").replace("</", "<\\/")
+    config = json.dumps({"type": app_type, "title": title, "items": items, "images": image_urls, "forms_requested": forms_requested}, ensure_ascii=False).replace("<", "\\u003c").replace("</", "<\\/")
     seo_description = html_lib.escape(desc[:300])
     seo_schema = json.dumps({"@context": "https://schema.org", "@type": "WebSite", "name": title, "description": desc[:300]}, ensure_ascii=False).replace("<", "\\u003c")
     cta = {"store":"Add to bag","booking":"Book now","restaurant":"Order enquiry","real_estate":"Request viewing","education":"Enquire now","events":"Reserve interest","fitness":"Choose plan","crypto":"View asset","portfolio":"Learn more","blog":"Read more","saas":"Explore feature","agency":"Request service"}.get(app_type,"Learn more")
@@ -1250,7 +1264,7 @@ body[data-animations="on"] .primary:hover,body[data-animations="on"] .nav-cta:ho
 <section class="trust"><div>✦ Thoughtfully curated<span>Clear information and an easy experience.</span></div><div>◎ Made for people<span>Designed to work beautifully on mobile.</span></div><div>↗ Easy next steps<span>Send enquiries and requests directly.</span></div></section>
 <section class="section" id="offerings"><div class="section-head"><div><div class="eyebrow">DISCOVER</div><h2>{safe_section}</h2><p class="section-sub">{safe_subtitle}</p></div></div><div class="listing-tools"><div class="listing-controls"><input class="listing-search" id="itemSearch" type="search" placeholder="Search {safe_section.lower()}..." aria-label="Search listings" autocomplete="off"><select class="listing-sort" id="itemCategory" aria-label="Filter by category"><option value="all">All categories</option></select><select class="listing-sort" id="itemSort" aria-label="Sort listings"><option value="featured">Featured order</option><option value="az">Name: A to Z</option><option value="za">Name: Z to A</option><option value="price_low">Price: Low to high</option><option value="price_high">Price: High to low</option></select><button class="listing-sort" id="clearListingFilters" type="button">Clear filters</button></div><span class="listing-count" id="listingCount" aria-live="polite"></span></div><div class="grid" id="items"></div><div class="empty-results" id="emptyResults" role="status">No matching results. Try a different search.</div></section>
 <section class="about" id="about"><div class="about-inner"><div><div class="eyebrow" style="color:var(--accent)">A LITTLE ABOUT US</div><h2>{safe_about_title}</h2><p>{safe_about_text}</p></div><button class="primary" id="contactBtn">Let's talk</button></div></section></main>
-<footer id="contact"><div class="footer-inner"><div><strong style="font-size:20px">{safe_title}</strong><p>{safe_desc}<br>Thank you for stopping by.</p></div><div style="font-size:11px;color:#b7c2ba">A better experience, one step at a time.</div></div></footer>
+<footer id="contact"><div class="footer-inner"><div><strong style="font-size:20px">{safe_title}</strong><p>{safe_desc}<br>Thank you for stopping by.</p>{contact_html}</div><div style="font-size:11px;color:#b7c2ba">A better experience, one step at a time.</div></div></footer>
 <div class="overlay" id="overlay" aria-hidden="true"></div><aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Shopping bag" aria-hidden="true" tabindex="-1"><div class="drawer-head"><h3>Your bag</h3><button class="close" id="closeCart" type="button" aria-label="Close shopping bag">×</button></div><div id="cartItems"></div><div class="total"><span>Items</span><span id="cartCount">0</span></div><button class="checkout" id="checkout">Send order request</button><p class="section-sub">The store will receive your request in Telegram and can confirm payment and delivery details with you.</p></aside>
 <div class="modal" id="modal" aria-hidden="true"><div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalIntro" tabindex="-1"><div style="display:flex;justify-content:space-between;gap:12px"><h3 id="modalTitle">Send a request</h3><button class="close" id="modalClose" type="button" aria-label="Close request form">×</button></div><p id="modalIntro">Complete the details below.</p><form id="requestForm" novalidate><label class="field">Your name<input name="name" autocomplete="name" required minlength="2" maxlength="100" placeholder="Your name"></label><label class="field">Phone or email<input name="contact" autocomplete="email" required minlength="5" maxlength="120" placeholder="How can we reach you?"></label><label class="field">Preferred date / details<input name="when" maxlength="120" placeholder="Optional"></label><label class="field">Message<textarea name="message" maxlength="1000" placeholder="Tell us a little more"></textarea></label><p id="requestFeedback" class="form-feedback" role="status" aria-live="polite"></p><button class="checkout" type="submit">Submit request</button></form></div></div><div class="detail-modal" id="detailModal" aria-hidden="true"><div class="detail-card" role="dialog" aria-modal="true" aria-labelledby="detailTitle" aria-describedby="detailDescription" tabindex="-1"><button class="close detail-close" id="detailClose" type="button" aria-label="Close details">×</button><div class="eyebrow" id="detailCategory">DETAILS</div><h3 id="detailTitle">Listing details</h3><div class="detail-price" id="detailPrice"></div><p id="detailDescription">Contact us for more information.</p><button class="checkout" id="detailEnquire" type="button">Enquire about this</button></div></div><div class="toast" id="toast"></div>
 <script>
@@ -1304,7 +1318,7 @@ async function sendRequest(payload, button) {{
 }}
 let lastFocusedElement = null;
 function syncPageLock() {{ document.body.style.overflow = ($('modal').classList.contains('open') || $('drawer').classList.contains('open') || $('detailModal').classList.contains('open')) ? 'hidden' : ''; }}
-function openModal(item) {{ lastFocusedElement=document.activeElement; $('modalTitle').textContent = item ? 'Request: '+item.name : 'Contact '+APP.title; $('modalIntro').textContent=item ? 'Share your details and we will follow up about '+item.name+'.' : 'Send a message and we will get back to you.'; $('modal').classList.add('open'); $('modal').setAttribute('aria-hidden','false'); $('requestForm').dataset.item=item?item.name:''; syncPageLock(); setTimeout(()=>$('requestForm').querySelector('input').focus(),0); }}
+function openModal(item) {{ if(!APP.forms_requested){{toast("This website has not enabled an enquiry form. Please use the contact details below.");document.getElementById("contact").scrollIntoView({{behavior:"smooth"}});return;}} lastFocusedElement=document.activeElement; $('modalTitle').textContent = item ? 'Request: '+item.name : 'Contact '+APP.title; $('modalIntro').textContent=item ? 'Share your details and we will follow up about '+item.name+'.' : 'Send a message and we will get back to you.'; $('modal').classList.add('open'); $('modal').setAttribute('aria-hidden','false'); $('requestForm').dataset.item=item?item.name:''; syncPageLock(); setTimeout(()=>$('requestForm').querySelector('input').focus(),0); }}
 function closeModal() {{ if(!$('modal').classList.contains('open'))return; $('modal').classList.remove('open'); $('modal').setAttribute('aria-hidden','true'); syncPageLock(); if(lastFocusedElement&&lastFocusedElement.focus)lastFocusedElement.focus(); }}$('modalClose').onclick=closeModal; $('modal').addEventListener('click',e=>{{if(e.target===$('modal'))closeModal();}});
 function openDetails(item) {{lastFocusedElement=document.activeElement;$('detailCategory').textContent=APP.type.replaceAll('_',' ').toUpperCase()+' DETAILS';$('detailTitle').textContent=item.name;$('detailPrice').textContent=item.price||'Contact for details';$('detailDescription').textContent=item.symbol?'Asset symbol: '+item.symbol+'. Asset reference: '+(item.id||'Not provided')+'.':'Contact '+APP.title+' for complete information, availability and any specific requirements for this listing.';$('detailModal').classList.add('open');$('detailModal').setAttribute('aria-hidden','false');syncPageLock();$('detailClose').focus();}}
 function closeDetails() {{if(!$('detailModal').classList.contains('open'))return;$('detailModal').classList.remove('open');$('detailModal').setAttribute('aria-hidden','true');syncPageLock();if(lastFocusedElement&&lastFocusedElement.focus)lastFocusedElement.focus();}}
@@ -1768,6 +1782,8 @@ async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return ConversationHandler.END
 
     context.user_data["build_data"] = {}
+    context.user_data.pop("website_details_intake_done", None)
+    context.user_data.pop("website_original_prompt", None)
     keyboard = [
         ["🛍 E-Commerce Store", "📅 Booking Website"],
         ["🌐 Portfolio", "🏢 Business / Agency"],
@@ -1802,6 +1818,17 @@ async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_
         )
         return STEP_PROMPT
     context.user_data["build_data"] = build_data
+    if not context.user_data.get("website_details_intake_done"):
+        context.user_data["website_original_prompt"] = prompt
+        await status.edit_text("I’ve mapped the website structure. Before the final review, I need your real About and Contact details so I don’t make anything up.")
+        await update.effective_message.reply_text(
+            "📝 A few details from you\n\n"
+            "What should the About section say? Share your story, what you do, your mission, experience or background.\n\n"
+            "What public contact details should appear? Share any you want displayed: email, phone/WhatsApp, office address and social links.\n\n"
+            "Reply naturally in one message. Type skip for anything you don’t want included. I won’t invent missing details.",
+            reply_markup=ReplyKeyboardRemove(),
+        )
+        return STEP_PROMPT_DETAILS
     items = build_data.get("items", [])
     if isinstance(items, str):
         item_summary = items or "Not specified"
@@ -1809,15 +1836,38 @@ async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_
         item_summary = ", ".join(items[:12]) if items else "Not specified"
     if len(item_summary) > 500:
         item_summary = item_summary[:497] + "..."
+    def preview_lines(label, values, limit=8):
+        if not values:
+            return f"{label}: To be provided / decided during refinement"
+        if isinstance(values[0], dict):
+            rendered = []
+            for entry in values[:limit]:
+                name = str(entry.get("name", "Untitled"))[:70]
+                purpose = str(entry.get("purpose") or entry.get("details") or "").strip()[:110]
+                rendered.append(f"• {name}" + (f" — {purpose}" if purpose else ""))
+        else:
+            rendered = [f"• {str(value)[:150]}" for value in values[:limit]]
+        suffix = f"\\n• +{len(values) - limit} more" if len(values) > limit else ""
+        return label + ":\\n" + "\\n".join(rendered) + suffix
+
+    page_lines = preview_lines("Pages", build_data.get("pages", []), 10)
+    feature_lines = preview_lines("Features", build_data.get("features", []), 12)
+    asset_lines = preview_lines("Uploads needed", build_data.get("assets_needed", []), 8)
+    content_lines = preview_lines("Content to prepare", build_data.get("content_requirements", []), 8)
+    flow_lines = preview_lines("User journeys", build_data.get("user_flows", []), 5)
     summary = (
-        "🔎 Review your website plan\n\n"
-        f"Name: {build_data['title']}\n"
-        f"Type: {build_data['type'].replace('_', ' ').title()}\n"
-        f"Description: {build_data['desc']}\n"
-        f"Sections / offerings: {item_summary}\n"
-        f"Theme: {build_data['theme']}\n"
-        f"Design: {build_data['design_style'].title()}\n\n"
-        "Check this plan before the website is generated."
+        "🧠 WEBSITE BLUEPRINT — REVIEW BEFORE BUILDING\\n\\n"
+        f"Name: {build_data['title']}\\n"
+        f"Website type: {build_data.get('custom_type') if build_data['type'] == 'custom' else build_data['type'].replace('_', ' ').title()}\\n"
+        f"Purpose: {build_data.get('primary_goal') or build_data['desc']}\\n"
+        f"Target audience: {build_data.get('audience') or 'Not specified'}\\n\\n"
+        f"{page_lines}\\n\\n{feature_lines}\\n\\n"
+        f"{flow_lines}\\n\\n{content_lines}\\n\\n{asset_lines}\\n\\n"
+        f"Items / offerings: {item_summary}\\n"
+        f"Design: {build_data['design_style'].title()} — {build_data.get('design_direction') or 'AI-selected direction'}\\n"
+        f"Theme: {build_data['theme']}\\n\\n"
+        "Review the proposed structure and functionality. If anything is missing or wrong, paste a revised prompt. "
+        "The blueprint is saved with this project and will guide generation."
     )
     keyboard = [
         ["🚀 Generate website"],
@@ -1830,6 +1880,26 @@ async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_
         reply_markup=ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=True),
     )
     return STEP_PROMPT_REVIEW
+
+
+async def build_step_prompt_details(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        await update.effective_message.reply_text("The prompt-based Website Builder is available to the bot owner only.")
+        return ConversationHandler.END
+    owner_notes = (update.effective_message.text or "").strip()
+    if not owner_notes:
+        await update.effective_message.reply_text("Please share the details or type skip.")
+        return STEP_PROMPT_DETAILS
+    original_prompt = context.user_data.get("website_original_prompt", "")
+    context.user_data["website_details_intake_done"] = True
+    if owner_notes.casefold() in {"skip", "skip both", "none", "no"}:
+        return await _process_website_prompt(update, context, original_prompt)
+    combined_prompt = (
+        original_prompt
+        + "\\n\\nOWNER-PROVIDED WEBSITE CONTENT (use only these facts; do not invent anything):\\n"
+        + owner_notes
+    )
+    return await _process_website_prompt(update, context, combined_prompt)
 
 
 async def build_step_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1874,6 +1944,8 @@ async def build_step_prompt_review(update: Update, context: ContextTypes.DEFAULT
         return await publish_built_site(update, context)
     if choice == "📋 Paste a revised prompt":
         context.user_data["build_data"] = {}
+        context.user_data.pop("website_details_intake_done", None)
+        context.user_data.pop("website_original_prompt", None)
         await update.message.reply_text(
             "Paste your revised website prompt (20–50,000 characters), or attach a .txt/.md file:",
             reply_markup=ReplyKeyboardRemove(),
@@ -2627,7 +2699,7 @@ async def build_step_style(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def build_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Clear the active wizard data so the next /build starts cleanly.
     for key in ("build_data", "awaiting_custom_type", "awaiting_custom_items",
-                "awaiting_custom_theme", "selected_build_items"):
+                "awaiting_custom_theme", "selected_build_items", "website_details_intake_done", "website_original_prompt"):
         context.user_data.pop(key, None)
     message = update.effective_message
     if message:
