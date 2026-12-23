@@ -200,9 +200,19 @@ async def access_decision_callback(update: Update, context: ContextTypes.DEFAULT
         try:
             await tg_app_global.bot.send_message(
                 chat_id=int(record["user_id"]),
-                text=("✅ Your access has been approved. Send /help to explore the bot."
-                      if decision == "approved" else
-                      "Your access request was not approved. Contact the bot owner if you think this is a mistake.")
+                text=(
+                    "👋 Welcome to Shadowsmeinbot!\\n\\n"
+                    "Your access is approved. Your all-in-one AI assistant is ready to help you create, explore and build.\\n\\n"
+                    "🤖 AI chat and assistance\\n"
+                    "🎨 Image and logo generation\\n"
+                    "🌐 Website and web-app creation\\n"
+                    "💹 Cryptocurrency price lookups\\n"
+                    "📱 Social media tools\\n\\n"
+                    "Get started with /help to see the available commands.\\n"
+                    "🚀 Welcome aboard!"
+                    if decision == "approved" else
+                    "Your access request was not approved. Contact the bot owner if you think this is a mistake."
+                )
             )
         except Exception as exc:
             print(f"[!] Could not notify Telegram user about access decision: {type(exc).__name__}: {exc}")
@@ -478,6 +488,7 @@ async def lifespan(app: FastAPI):
         tg_app_global.add_handler(CallbackQueryHandler(crypto_coin_callback, pattern=r"^cc:"))
         tg_app_global.add_handler(CallbackQueryHandler(crypto_menu_callback, pattern=r"^crypto:"))
         tg_app_global.add_handler(MessageHandler(filters.StatusUpdate.WEB_APP_DATA, handle_webapp_order))
+        tg_app_global.add_handler(CommandHandler(["start", "START"], tg_start))
         tg_app_global.add_handler(CommandHandler(["help", "HELP"], tg_help))
         tg_app_global.add_handler(CommandHandler(["sm", "SM"], tg_social_media))
         tg_app_global.add_handler(CommandHandler(["crypto", "CRYPTO"], tg_crypto))
@@ -3645,6 +3656,20 @@ async def build_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
             reply_markup=ReplyKeyboardRemove()
         )
     return ConversationHandler.END
+
+async def tg_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.effective_message.reply_text(
+        "👋 Welcome to Shadowsmeinbot!\\n\\n"
+        "Your all-in-one AI assistant is ready to help you create, explore and build.\\n\\n"
+        "🤖 AI chat and assistance\\n"
+        "🎨 Image and logo generation\\n"
+        "🌐 Website and web-app creation\\n"
+        "💹 Cryptocurrency price lookups\\n"
+        "📱 Social media tools\\n\\n"
+        "Type /help to see the available commands.\\n"
+        "🚀 Welcome aboard!"
+    )
+
 
 async def tg_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
