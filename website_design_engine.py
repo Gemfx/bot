@@ -198,6 +198,9 @@ def render_designed_website(data: dict) -> str:
         safe = _safe_https(url)
         if safe and safe not in images:
             images.append(safe)
+    background_image = _text(data.get("background_image"), 11_200_000)
+    if not re.fullmatch(r"data:image/(?:webp|jpeg|png);base64,[A-Za-z0-9+/=]+", background_image):
+        background_image = ""
     favicon = _text(data.get("favicon_image"), 250000)
     if not re.fullmatch(r"data:image/png;base64,[A-Za-z0-9+/=]+", favicon):
         favicon = ""
@@ -218,7 +221,7 @@ def render_designed_website(data: dict) -> str:
                 f'<p class="hero-description">{html.escape(description)}</p>'
                 '<a class="hero-link" href="/apps/__SITE_ID__/contact">Start a conversation <span aria-hidden="true">↗</span></a>'
                 '</div>'
-                + (f'<div class="hero-image"><img src="{html.escape(images[0], quote=True)}" alt="{html.escape(title, quote=True)}" fetchpriority="high"></div>' if images else '<div class="hero-art" aria-hidden="true"></div>')
+                + (f'<div class="hero-image"><img src="{html.escape(images[0], quote=True)}" alt="{html.escape(title, quote=True)}" fetchpriority="high"></div>' if images else (f'<div class="hero-image"><img src="{background_image}" alt="{html.escape(title, quote=True)}" fetchpriority="high"></div>' if background_image else '<div class="hero-art" aria-hidden="true"></div>'))
                 + '</section>'
             )
             block_markup = "".join(_section_html(block, i, images[1:]) for i, block in enumerate(blocks))
