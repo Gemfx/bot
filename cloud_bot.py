@@ -1002,7 +1002,7 @@ def render_interactive_webapp(data: dict) -> str:
     logo_image = safe_image_data_uri(logo_image)
     background_image = safe_image_data_uri(background_image)
     logo_html = f'<img class="brand-logo" src="{logo_image}" alt="{safe_title} logo">' if logo_image else '<span class="brand-mark" aria-hidden="true"></span>'
-    site_background_style = f'--site-background-image:url("{background_image}")' if background_image else '--site-background-image:none'
+    site_background_style = f"--site-background-image:url('{background_image}')" if background_image else "--site-background-image:none"
     safe_desc = html_lib.escape(desc)
     safe_eyebrow = html_lib.escape(eyebrow)
     safe_headline = html_lib.escape(headline)
