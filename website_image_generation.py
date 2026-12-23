@@ -1,14 +1,150 @@
-"""Optional Gemini-powered hero image generation for Mini-App websites."""
+"""Gemini-backed image generation for website assets and brand logos."""
 import base64
 import io
 import os
+
+
+def _image_bytes_from_interaction(response):
+    generated = getattr(response, "output_image", None)
+    encoded_data = getattr(generated, "data", None)
+    mime_type = getattr(generated, "mime_type", "") or "image/png"
+    if not encoded_data:
+        for step in getattr(response, "steps", None) or []:
+            if getattr(step, "type", "") != "model_output":
+                continue
+            for part in getattr(step, "content", None) or []:
+                if getattr(part, "type", "") == "image" and getattr(part, "data", None):
+                    encoded_data = part.data
+                    mime_type = getattr(part, "mime_type", "") or "image/png"
+                    break
+            if encoded_data:
+                break
+    if not encoded_data or not str(mime_type).lower().startswith("image/"):
+        raise RuntimeError("Gemini returned no usable image. Please try a different design instruction.")
+    try:
+        raw = bytes(encoded_data) if isinstance(encoded_data, (bytes, bytearray)) else base64.b64decode(encoded_data, validate=True)
+    except Exception as exc:
+        raise RuntimeError("Gemini returned an invalid image payload.") from exc
+    return raw, mime_type
+
+
+def generate_logo_asset(
+    brand_name: str,
+    tagline: str = "",
+    industry: str = "",
+    description: str = "",
+    style: str = "modern",
+    colours: str = "",
+    symbol_preferences: str = "",
+    instructions: str = "",
+    revision: str = "",
+    previous_interaction_id: str = "",
+) -> dict:
+    """Generate a real logo image and return PNG data URI plus provider interaction ID."""
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("AI logo generation is not configured. Add GEMINI_API_KEY to the Render environment variables and redeploy.")
+    from google import genai
+    from PIL import Image
+
+    brand_name = str(brand_name or "").strip()
+    if not brand_name:
+        raise ValueError("Enter the brand or company name before generating a logo.")
+    style = str(style or "modern").strip()
+    prompt = (
+        "Create one original, production-ready brand logo for the business described below. "
+        "This is a LOGO DESIGN asset, not a mockup, photograph, poster, business card, storefront, "
+        "website screenshot, moodboard, or collage. Output a single centered logo composition on a "
+        "genuinely transparent background. Use clean, deliberate vector-like shapes, precise edges, "
+        "balanced spacing, strong silhouette, restrained professional craft, and excellent legibility "
+        "at small sizes. Do not add borders, shadows, 3D effects, watermarks, sample labels, or extra objects. "
+        "If a wordmark is appropriate, spell the supplied brand name exactly; include the supplied tagline only when it remains clean and legible; do not invent other text. "
+        f"Brand name: {brand_name[:120]}. "
+        f"Tagline: {str(tagline)[:180] or 'Not supplied'}. "
+        f"Industry: {str(industry)[:120] or 'Not supplied'}. "
+        f"Brand description: {str(description)[:900] or 'Not supplied'}. "
+        f"Requested logo style: {style[:50]}. "
+        f"Preferred colours: {str(colours)[:180] or 'Choose a suitable restrained palette'}. "
+        f"Symbol/icon direction: {str(symbol_preferences)[:300] or 'Choose a distinctive symbol if appropriate'}. "
+        f"Additional instructions: {str(instructions)[:700] or 'Use professional brand-design judgement'}. "
+        "Avoid generic clip-art and stock-logo clichés. Make the concept distinctive to this brand."
+    )
+    if revision:
+        prompt += (
+            "\n\nREVISION REQUEST: " + str(revision)[:700]
+            + ". Preserve the core brand identity and improve only what this instruction requests."
+        )
+    client = genai.Client(api_key=api_key)
+    model = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image").strip() or "gemini-3.1-flash-image"
+    kwargs = {
+        "model": model,
+        "input": prompt,
+        "response_format": {
+            "type": "image",
+            "mime_type": "image/png",
+            "aspect_ratio": "1:1",
+            "image_size": "2K",
+        },
+    }
+    if previous_interaction_id:
+        kwargs["previous_interaction_id"] = previous_interaction_id
+    try:
+        response = client.interactions.create(**kwargs)
+    except Exception as exc:
+        message = str(exc).lower()
+        if "api key" in message or "unauthorized" in message or "permission" in message or "403" in message:
+            raise RuntimeError("Gemini rejected the API key or its image-generation permission. Check GEMINI_API_KEY and Gemini API access in Google AI Studio.") from exc
+        if "quota" in message or "429" in message or "rate" in message:
+            raise RuntimeError("Gemini image-generation quota or rate limit was reached. Wait and try again, or check the project's Gemini usage limits.") from exc
+        raise RuntimeError(f"Gemini image generation failed ({type(exc).__name__}). Check the Render logs for the provider error.") from exc
+
+    raw, _mime = _image_bytes_from_interaction(response)
+    try:
+        with Image.open(io.BytesIO(raw)) as source:
+            source.load()
+            image = source.convert("RGBA")
+        image.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+        output = io.BytesIO()
+        image.save(output, format="PNG", optimize=True)
+        png_bytes = output.getvalue()
+    except Exception as exc:
+        raise RuntimeError("Gemini's response was not a valid PNG-compatible image.") from exc
+    if len(png_bytes) > 8 * 1024 * 1024:
+        raise RuntimeError("The generated logo is too large to attach. Generate a simpler logo concept.")
+    encoded = base64.b64encode(png_bytes).decode("ascii")
+    favicon = image.copy()
+    favicon.thumbnail((128, 128), Image.Resampling.LANCZOS)
+    favicon_output = io.BytesIO()
+    favicon.save(favicon_output, format="PNG", optimize=True)
+    favicon_encoded = base64.b64encode(favicon_output.getvalue()).decode("ascii")
+    return {
+        "data_uri": "data:image/png;base64," + encoded,
+        "favicon_data_uri": "data:image/png;base64," + favicon_encoded,
+        "png_bytes": png_bytes,
+        "interaction_id": str(getattr(response, "id", "") or ""),
+        "has_transparency": "A" in image.getbands() and image.getchannel("A").getextrema()[0] < 255,
+    }
+
+
+def generate_logo_data_uri(title: str, description: str, site_type: str, design_style: str) -> str | None:
+    """Backward-compatible optional logo helper used by legacy build paths."""
+    try:
+        return generate_logo_asset(
+            brand_name=title,
+            industry=site_type,
+            description=description,
+            style=design_style,
+        )["data_uri"]
+    except Exception as exc:
+        print(f"[!] Optional AI logo generation failed: {type(exc).__name__}: {str(exc)[:240]}")
+        return None
+
 
 def generate_hero_image_data_uri(title: str, description: str, site_type: str, design_style: str) -> str | None:
     """Return a compressed JPEG data URI, or None when generation is unavailable."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         return None
-
     try:
         from google import genai
         from PIL import Image
@@ -30,107 +166,17 @@ def generate_hero_image_data_uri(title: str, description: str, site_type: str, d
         response = client.interactions.create(
             model=model,
             input=prompt,
-            response_format={
-                "type": "image",
-                "mime_type": "image/png",
-                "aspect_ratio": "16:9",
-                "image_size": "1K",
-            },
+            response_format={"type": "image", "mime_type": "image/png", "aspect_ratio": "16:9", "image_size": "1K"},
         )
-
-        generated = getattr(response, "output_image", None)
-        encoded_data = getattr(generated, "data", None)
-        mime_type = getattr(generated, "mime_type", "") or "image/png"
-
-        # Also support SDK responses that expose image content only in model-output steps.
-        if not encoded_data:
-            for step in getattr(response, "steps", None) or []:
-                if getattr(step, "type", "") != "model_output":
-                    continue
-                for part in getattr(step, "content", None) or []:
-                    if getattr(part, "type", "") == "image":
-                        encoded_data = getattr(part, "data", None)
-                        mime_type = getattr(part, "mime_type", "") or "image/png"
-                        if encoded_data:
-                            break
-                if encoded_data:
-                    break
-
-        if not encoded_data or not str(mime_type).lower().startswith("image/"):
-            return None
-        image_bytes = (
-            bytes(encoded_data)
-            if isinstance(encoded_data, (bytes, bytearray))
-            else base64.b64decode(encoded_data, validate=True)
-        )
-        with Image.open(io.BytesIO(image_bytes)) as source:
+        raw, _mime = _image_bytes_from_interaction(response)
+        with Image.open(io.BytesIO(raw)) as source:
             source.load()
             image = source.convert("RGB")
         image.thumbnail((1600, 900), Image.Resampling.LANCZOS)
         output = io.BytesIO()
         image.save(output, format="JPEG", quality=82, optimize=True)
         encoded = base64.b64encode(output.getvalue()).decode("ascii")
-        if len(encoded) <= 3_500_000:
-            return "data:image/jpeg;base64," + encoded
-        return None
+        return "data:image/jpeg;base64," + encoded if len(encoded) <= 3_500_000 else None
     except Exception as exc:
-        # Do not expose provider errors or credentials to website visitors.
         print(f"[!] Optional AI hero image generation failed: {type(exc).__name__}")
-        return None
-
-
-
-def generate_logo_data_uri(title: str, description: str, site_type: str, design_style: str) -> str | None:
-    """Generate a clean brand mark as a compact transparent WebP data URI."""
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        return None
-    try:
-        from google import genai
-        from PIL import Image
-        prompt = (
-            "Design an original, professional brand logo symbol for a real business identity. "
-            "Create one clear, memorable vector-like emblem with refined geometry, balanced negative "
-            "space and a restrained palette. Transparent background. No mockup, no stationery, no "
-            "website screenshot, no watermark, no extra decorative objects. Do not render business "
-            "name or any text; the website will display the name separately. The logo must remain "
-            "recognisable at small navigation-bar sizes. "
-            f"Brand name for context: {str(title)[:100]}. "
-            f"Business description: {str(description)[:350]}. "
-            f"Category: {str(site_type)[:40]}. Art direction: {str(design_style)[:40]}."
-        )
-        client = genai.Client(api_key=api_key)
-        model = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image").strip() or "gemini-3.1-flash-image"
-        response = client.interactions.create(
-            model=model,
-            input=prompt,
-            response_format={"type": "image", "mime_type": "image/png", "aspect_ratio": "1:1", "image_size": "1K"},
-        )
-        generated = getattr(response, "output_image", None)
-        encoded_data = getattr(generated, "data", None)
-        mime_type = getattr(generated, "mime_type", "") or "image/png"
-        if not encoded_data:
-            for step in getattr(response, "steps", None) or []:
-                if getattr(step, "type", "") == "model_output":
-                    for part in getattr(step, "content", None) or []:
-                        if getattr(part, "type", "") == "image":
-                            encoded_data = getattr(part, "data", None)
-                            mime_type = getattr(part, "mime_type", "") or "image/png"
-                            if encoded_data:
-                                break
-                if encoded_data:
-                    break
-        if not encoded_data or not str(mime_type).lower().startswith("image/"):
-            return None
-        raw = bytes(encoded_data) if isinstance(encoded_data, (bytes, bytearray)) else base64.b64decode(encoded_data, validate=True)
-        with Image.open(io.BytesIO(raw)) as source:
-            source.load()
-            image = source.convert("RGBA")
-        image.thumbnail((640, 640), Image.Resampling.LANCZOS)
-        output = io.BytesIO()
-        image.save(output, format="WEBP", quality=88, method=6)
-        encoded = base64.b64encode(output.getvalue()).decode("ascii")
-        return "data:image/webp;base64," + encoded if len(encoded) <= 650000 else None
-    except Exception as exc:
-        print(f"[!] Optional AI logo generation failed: {type(exc).__name__}")
         return None

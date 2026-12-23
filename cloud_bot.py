@@ -6,6 +6,7 @@ import time
 import asyncio
 import json
 import base64
+import io
 import hmac
 from urllib.parse import urlparse
 from contextlib import asynccontextmanager
@@ -30,7 +31,7 @@ from telegram.request import HTTPXRequest
 
 from telethon import TelegramClient
 from telethon.sessions import StringSession
-from website_image_generation import generate_hero_image_data_uri, generate_logo_data_uri
+from website_image_generation import generate_hero_image_data_uri, generate_logo_data_uri, generate_logo_asset
 import social_media_manager as social_manager
 from website_prompt_builder import parse_website_prompt
 
@@ -307,7 +308,7 @@ async def lifespan(app: FastAPI):
                 STEP_PROMPT: [MessageHandler(filters.Document.ALL, build_step_prompt_document), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt)],
                 STEP_PROMPT_REVIEW: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_review)],
                 STEP_PROMPT_DETAILS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_details)],
-                STEP_ASSETS: [MessageHandler(filters.PHOTO, build_step_asset_photo), MessageHandler(filters.Document.IMAGE, build_step_asset_document), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_assets)],
+                STEP_ASSETS: [CallbackQueryHandler(build_logo_callback, pattern=r"^logo:"), MessageHandler(filters.PHOTO, build_step_asset_photo), MessageHandler(filters.Document.IMAGE, build_step_asset_document), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_assets)],
                 STEP_GUIDED_DETAILS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_guided_details)],
             },
             fallbacks=[CommandHandler(["cancel", "CANCEL"], build_cancel)],
@@ -1005,13 +1006,16 @@ def render_interactive_webapp(data: dict) -> str:
     safe_about_title = html_lib.escape(about_title)
     safe_about_text = html_lib.escape(about_text)
     safe_title = html_lib.escape(title)
-    logo_image = safe_text(data.get("logo_image"), "", 700000)
+    logo_image = safe_text(data.get("logo_image"), "", 11200000)
     background_image = safe_text(data.get("background_image"), "", 700000)
     def safe_image_data_uri(value):
         return value if re.fullmatch(r"data:image/(?:webp|jpeg|png);base64,[A-Za-z0-9+/=]+", value or "") else ""
     logo_image = safe_image_data_uri(logo_image)
     background_image = safe_image_data_uri(background_image)
     logo_html = f'<img class="brand-logo" src="{logo_image}" alt="{safe_title} logo">' if logo_image else '<span class="brand-mark" aria-hidden="true"></span>'
+    favicon_image = safe_text(data.get("favicon_image"), "", 250000)
+    favicon_image = safe_image_data_uri(favicon_image)
+    favicon_html = f'<link rel="icon" type="image/png" href="{favicon_image}">' if favicon_image.startswith("data:image/png;") else ""
     site_background_style = f"--site-background-image:url('{background_image}')" if background_image else "--site-background-image:none"
     safe_desc = html_lib.escape(desc)
     safe_eyebrow = html_lib.escape(eyebrow)
@@ -1129,7 +1133,7 @@ def render_interactive_webapp(data: dict) -> str:
 
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="{accent}"><meta name="description" content="{seo_description}"><meta property="og:type" content="website"><meta property="og:title" content="{safe_title}"><meta property="og:description" content="{seo_description}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{safe_title}"><meta name="twitter:description" content="{seo_description}"><title>{safe_title}</title><script type="application/ld+json">{seo_schema}</script>
+<meta name="theme-color" content="{accent}"><meta name="description" content="{seo_description}"><meta property="og:type" content="website"><meta property="og:title" content="{safe_title}"><meta property="og:description" content="{seo_description}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{safe_title}"><meta name="twitter:description" content="{seo_description}"><title>{safe_title}</title>{favicon_html}<script type="application/ld+json">{seo_schema}</script>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{{--accent:{accent};--accent-secondary:{accent_secondary};--accent-tertiary:{accent_tertiary};--ink:#17201d;--muted:#69736e;--paper:#f6f7f4;--surface:#fff;--line:#e6eae6}}
@@ -1371,7 +1375,7 @@ body[data-design-style="elegant"] h1,body[data-design-style="elegant"] h2{{font-
 {experience_html}
  <section class="section" id="offerings"><div class="section-head"><div><div class="eyebrow">DISCOVER</div><h2>{safe_section}</h2><p class="section-sub">{safe_subtitle}</p></div></div><div class="listing-tools"><div class="listing-controls"><input class="listing-search" id="itemSearch" type="search" placeholder="Search {safe_section.lower()}..." aria-label="Search listings" autocomplete="off"><select class="listing-sort" id="itemCategory" aria-label="Filter by category"><option value="all">All categories</option></select><select class="listing-sort" id="itemSort" aria-label="Sort listings"><option value="featured">Featured order</option><option value="az">Name: A to Z</option><option value="za">Name: Z to A</option><option value="price_low">Price: Low to high</option><option value="price_high">Price: High to low</option></select><button class="listing-sort" id="clearListingFilters" type="button">Clear filters</button></div><span class="listing-count" id="listingCount" aria-live="polite"></span></div><div class="grid" id="items"></div><div class="empty-results" id="emptyResults" role="status">No matching results. Try a different search.</div></section>
 <section class="about" id="about"><div class="about-inner"><div><div class="eyebrow" style="color:var(--accent)">A LITTLE ABOUT US</div><h2>{safe_about_title}</h2><p>{safe_about_text}</p></div><button class="primary" id="contactBtn">Let's talk</button></div></section></main>
-<footer id="contact"><div class="footer-inner"><div><strong style="font-size:20px">{safe_title}</strong><p>{safe_desc}<br>Thank you for stopping by.</p>{contact_html}</div><div style="font-size:11px;color:#b7c2ba">A better experience, one step at a time.</div></div></footer>
+<footer id="contact"><div class="footer-inner"><div><div class="footer-brand" style="display:flex;align-items:center;gap:10px">{logo_html}<strong style="font-size:20px">{safe_title}</strong></div><p>{safe_desc}<br>Thank you for stopping by.</p>{contact_html}</div><div style="font-size:11px;color:#b7c2ba">A better experience, one step at a time.</div></div></footer>
 <div class="overlay" id="overlay" aria-hidden="true"></div><aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Shopping bag" aria-hidden="true" tabindex="-1"><div class="drawer-head"><h3>Your bag</h3><button class="close" id="closeCart" type="button" aria-label="Close shopping bag">×</button></div><div id="cartItems"></div><div class="total"><span>Items</span><span id="cartCount">0</span></div><button class="checkout" id="checkout">Send order request</button><p class="section-sub">The store will receive your request in Telegram and can confirm payment and delivery details with you.</p></aside>
 <div class="modal" id="modal" aria-hidden="true"><div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalIntro" tabindex="-1"><div style="display:flex;justify-content:space-between;gap:12px"><h3 id="modalTitle">Send a request</h3><button class="close" id="modalClose" type="button" aria-label="Close request form">×</button></div><p id="modalIntro">Complete the details below.</p><form id="requestForm" novalidate><label class="field">Your name<input name="name" autocomplete="name" required minlength="2" maxlength="100" placeholder="Your name"></label><label class="field">Phone or email<input name="contact" autocomplete="email" required minlength="5" maxlength="120" placeholder="How can we reach you?"></label><label class="field">Preferred date / details<input name="when" maxlength="120" placeholder="Optional"></label><label class="field">Message<textarea name="message" maxlength="1000" placeholder="Tell us a little more"></textarea></label><p id="requestFeedback" class="form-feedback" role="status" aria-live="polite"></p><button class="checkout" type="submit">Submit request</button></form></div></div><div class="detail-modal" id="detailModal" aria-hidden="true"><div class="detail-card" role="dialog" aria-modal="true" aria-labelledby="detailTitle" aria-describedby="detailDescription" tabindex="-1"><button class="close detail-close" id="detailClose" type="button" aria-label="Close details">×</button><div class="eyebrow" id="detailCategory">DETAILS</div><h3 id="detailTitle">Listing details</h3><div class="detail-price" id="detailPrice"></div><p id="detailDescription">Contact us for more information.</p><button class="checkout" id="detailEnquire" type="button">Enquire about this</button></div></div><div class="toast" id="toast"></div>
 <script>
@@ -2887,17 +2891,10 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
     try:
         site_id = f"app_{uuid.uuid4().hex[:8]}"
         if build_data.get("generate_logo") and not build_data.get("logo_image"):
-            generated_logo = await asyncio.to_thread(
-                generate_logo_data_uri,
-                build_data.get("title", "Business website"),
-                build_data.get("desc", ""),
-                build_data.get("type", "custom"),
-                build_data.get("design_style", "modern"),
+            await status_msg.edit_text(
+                "❌ No logo image was generated. Return to the asset step, complete AI Logo Studio and select a real logo, or choose Skip logo."
             )
-            if generated_logo:
-                build_data["logo_image"] = generated_logo
-            else:
-                print("[!] AI logo was unavailable; continuing without a generated logo.")
+            return ConversationHandler.END
         generated_image = await asyncio.to_thread(
             generate_hero_image_data_uri,
             build_data.get("title", "Business website"),
@@ -3129,14 +3126,158 @@ async def build_step_asset_document(update: Update, context: ContextTypes.DEFAUL
     return await _save_builder_image(update, context, await document.get_file())
 
 
+async def _generate_logo_preview(update: Update, context: ContextTypes.DEFAULT_TYPE, revision: str = "", continue_previous: bool = False):
+    brief = context.user_data.setdefault("logo_brief", {})
+    if not os.getenv("GEMINI_API_KEY", "").strip():
+        await update.effective_message.reply_text("AI logo generation is not configured. Add GEMINI_API_KEY to Render's environment variables and redeploy.")
+        return STEP_ASSETS
+    status = await update.effective_message.reply_text("🎨 Creating your logo concept with Gemini…")
+    try:
+        candidates = context.user_data.setdefault("logo_candidates", [])
+        previous_id = candidates[-1].get("interaction_id", "") if continue_previous and candidates else ""
+        result = await asyncio.to_thread(
+            generate_logo_asset,
+            brand_name=brief.get("brand_name", ""),
+            tagline=brief.get("tagline", ""),
+            industry=brief.get("industry", ""),
+            description=brief.get("description", ""),
+            style=brief.get("style", "modern"),
+            colours=brief.get("colours", ""),
+            symbol_preferences=brief.get("symbol_preferences", ""),
+            instructions=brief.get("instructions", ""),
+            revision=revision,
+            previous_interaction_id=previous_id,
+        )
+        candidates.append(result)
+        context.user_data["logo_candidates"] = candidates[-6:]
+        index = len(context.user_data["logo_candidates"]) - 1
+        try:
+            await status.delete()
+        except Exception:
+            pass
+        filename = re.sub(r"[^A-Za-z0-9_-]+", "-", brief.get("brand_name", "brand")).strip("-") or "brand"
+        photo = io.BytesIO(result["png_bytes"])
+        photo.name = filename + "-logo-concept-" + str(index + 1) + ".png"
+        keyboard = InlineKeyboardMarkup([
+            [InlineKeyboardButton("✅ Use this logo", callback_data="logo:select:" + str(index))],
+            [InlineKeyboardButton("🔄 Generate another concept", callback_data="logo:variation"),
+             InlineKeyboardButton("✏️ Revise this design", callback_data="logo:revise")],
+        ])
+        await update.effective_message.reply_photo(
+            photo=photo,
+            caption="Logo concept " + str(index + 1) + " for " + brief.get("brand_name", "your brand") + ". Choose it, generate another concept, or request a revision.",
+            reply_markup=keyboard,
+        )
+        document = io.BytesIO(result["png_bytes"])
+        document.name = photo.name
+        caption = "Original PNG download. "
+        caption += "Transparent background verified." if result.get("has_transparency") else "Transparency was not present in the provider image."
+        await update.effective_message.reply_document(document=document, caption=caption)
+        return STEP_ASSETS
+    except Exception as exc:
+        try:
+            await status.delete()
+        except Exception:
+            pass
+        message = str(exc)[:450] if isinstance(exc, (RuntimeError, ValueError)) else "Unexpected image-provider error. Check the Render logs."
+        await update.effective_message.reply_text("❌ " + message)
+        return STEP_ASSETS
+
+
+async def build_logo_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    parts = (query.data or "").split(":")
+    if len(parts) >= 3 and parts[1] == "style":
+        context.user_data.setdefault("logo_brief", {})["style"] = parts[2]
+        context.user_data["logo_stage"] = "colours"
+        await query.edit_message_text("Style selected: " + parts[2].title() + ". Enter preferred colours, e.g. navy blue, electric purple and white. You can also type 'Any suitable colours'.")
+        return STEP_ASSETS
+    candidates = context.user_data.get("logo_candidates", [])
+    if len(parts) >= 3 and parts[1] == "select":
+        try:
+            selected = candidates[int(parts[2])]
+        except (ValueError, IndexError, TypeError):
+            await query.message.reply_text("That logo option is no longer available. Generate another concept.")
+            return STEP_ASSETS
+        data = context.user_data.setdefault("build_data", {})
+        data["logo_image"] = selected["data_uri"]
+        data["favicon_image"] = selected.get("favicon_data_uri", selected["data_uri"])
+        data["generate_logo"] = False
+        data["logo_source"] = "gemini"
+        context.user_data["selected_logo_png"] = selected["png_bytes"]
+        context.user_data.pop("logo_stage", None)
+        await query.edit_message_caption(caption="✅ Logo selected. It will be applied to your website branding.")
+        return await _finish_builder_assets(update, context)
+    if len(parts) >= 2 and parts[1] == "variation":
+        return await _generate_logo_preview(update, context, revision="Create a clearly different original alternative concept for this same brand. Explore a new visual direction.")
+    if len(parts) >= 2 and parts[1] == "revise":
+        context.user_data["logo_stage"] = "revision"
+        await query.message.reply_text("Describe the changes you want. For example: simplify the symbol, use more elegant typography, or change the palette to navy and gold.")
+        return STEP_ASSETS
+    await query.message.reply_text("Choose one of the logo actions shown.")
+    return STEP_ASSETS
+
+
 async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
     choice = (update.effective_message.text or "").strip()
     build_data = context.user_data.setdefault("build_data", {})
+    stage = context.user_data.get("logo_stage")
+    if stage == "brief":
+        fields = {}
+        for line in choice.splitlines():
+            label, sep, value = line.partition(":")
+            if sep:
+                fields[label.strip().casefold()] = value.strip()
+        brand = fields.get("brand name") or fields.get("brand") or build_data.get("title", "")
+        if not brand:
+            await update.effective_message.reply_text("Brand name is required. Please enter it in the Brand name field.")
+            return STEP_ASSETS
+        context.user_data["logo_brief"] = {
+            "brand_name": brand[:120],
+            "tagline": fields.get("tagline", "")[:180],
+            "industry": fields.get("industry", build_data.get("type", "Business"))[:120],
+            "description": fields.get("brand description", fields.get("description", build_data.get("desc", "")))[:900],
+        }
+        styles = ["minimalist", "luxury", "modern", "abstract", "emblem", "wordmark", "lettermark", "mascot", "geometric", "vintage", "corporate", "creative"]
+        rows = [[InlineKeyboardButton(s.title(), callback_data="logo:style:" + s) for s in styles[i:i + 3]] for i in range(0, len(styles), 3)]
+        context.user_data["logo_stage"] = "style"
+        await update.effective_message.reply_text("Choose the logo style:", reply_markup=InlineKeyboardMarkup(rows))
+        return STEP_ASSETS
+    if stage == "colours":
+        context.user_data.setdefault("logo_brief", {})["colours"] = choice[:180]
+        context.user_data["logo_stage"] = "symbol"
+        await update.effective_message.reply_text("Describe the symbol or icon you prefer, or type 'Use your judgement'.")
+        return STEP_ASSETS
+    if stage == "symbol":
+        context.user_data.setdefault("logo_brief", {})["symbol_preferences"] = choice[:300]
+        context.user_data["logo_stage"] = "instructions"
+        await update.effective_message.reply_text("Add any extra design instructions about typography, mood, layout or what to avoid. Type 'None' if there are none.")
+        return STEP_ASSETS
+    if stage == "instructions":
+        context.user_data.setdefault("logo_brief", {})["instructions"] = "" if choice.casefold() in {"none", "skip", "no"} else choice[:700]
+        context.user_data.pop("logo_stage", None)
+        return await _generate_logo_preview(update, context)
+    if stage == "revision":
+        context.user_data.pop("logo_stage", None)
+        return await _generate_logo_preview(update, context, revision=choice, continue_previous=True)
     if choice == "✨ Generate AI logo":
-        build_data["generate_logo"] = True
-        await update.effective_message.reply_text("✨ AI logo generation selected. I'll create a logo concept using your website name and type.")
-        return await _finish_builder_assets(update, context)
+        if not os.getenv("GEMINI_API_KEY", "").strip():
+            await update.effective_message.reply_text("AI logo generation needs a Gemini API key. Add GEMINI_API_KEY to Render's environment variables and redeploy.")
+            return STEP_ASSETS
+        context.user_data["logo_stage"] = "brief"
+        context.user_data["logo_candidates"] = []
+        context.user_data["logo_brief"] = {}
+        await update.effective_message.reply_text(
+            "✨ AI LOGO STUDIO\n\nFill in the brand details below. Tagline is optional.\n\n"
+            "Brand name: " + str(build_data.get("title", "")) + "\n"
+            "Tagline: \nIndustry: " + str(build_data.get("type", "")) + "\n"
+            "Brand description: " + str(build_data.get("desc", "")) + "\n\n"
+            "You can edit any of these before sending."
+        )
+        return STEP_ASSETS
     if choice == "Skip logo":
+        context.user_data.pop("logo_stage", None)
         return await _finish_builder_assets(update, context)
     if choice == "Skip background":
         context.user_data["awaiting_asset_kind"] = "done"
