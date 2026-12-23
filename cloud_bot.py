@@ -2369,7 +2369,15 @@ async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         await query.answer()
         context.user_data["awaiting_custom_item"] = True
         app_type = context.user_data.get("build_data", {}).get("type", "store")
-        prompt = "Type your own service details. Separate multiple services with commas." if app_type in {"booking", "agency", "fitness"} else "Type your own entries. Separate multiple entries with commas."
+        entry_noun = {
+            "store": "products", "booking": "services", "agency": "services",
+            "fitness": "fitness services", "portfolio": "portfolio highlights",
+            "restaurant": "menu items", "real_estate": "property types",
+            "education": "courses", "events": "events or ticket options",
+            "saas": "features or plans", "blog": "content categories",
+            "custom": "services or offerings", "crypto": "crypto assets",
+        }.get(app_type, "website content")
+        prompt = f"Type your own {entry_noun}. Separate multiple {entry_noun} with commas."
         await query.message.reply_text(prompt)
         return STEP_ITEMS
     if action == "bi:done":
@@ -2751,7 +2759,15 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if chosen == "✍️ Add my own":
         context.user_data["awaiting_custom_item"] = True
         app_type = context.user_data.get("build_data", {}).get("type", "store")
-        prompt = "Type your own services, separated by commas:" if app_type in {"booking", "agency", "fitness"} else "Type your own entries, separated by commas:"
+        entry_noun = {
+            "store": "products", "booking": "services", "agency": "services",
+            "fitness": "fitness services", "portfolio": "portfolio highlights",
+            "restaurant": "menu items", "real_estate": "property types",
+            "education": "courses", "events": "events or ticket options",
+            "saas": "features or plans", "blog": "content categories",
+            "custom": "services or offerings", "crypto": "crypto assets",
+        }.get(app_type, "website content")
+        prompt = f"Type your own {entry_noun}, separated by commas:"
         await update.message.reply_text(prompt, reply_markup=ReplyKeyboardRemove())
         return STEP_ITEMS
 
