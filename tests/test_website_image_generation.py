@@ -69,6 +69,8 @@ class WebsiteImageGenerationTests(unittest.TestCase):
         self.assertEqual(result["interaction_id"], "interaction-123")
         self.assertEqual(calls[0]["model"], "gemini-3.1-flash-image")
         self.assertEqual(calls[0]["response_format"]["aspect_ratio"], "1:1")
+        self.assertEqual(calls[0]["response_format"]["image_size"], "2K")
+        self.assertTrue(result["favicon_data_uri"].startswith("data:image/png;base64,"))
         for phrase in ("Demo", "Built with care", "Fashion", "Premium streetwear", "luxury", "navy and gold", "interlocking hands"):
             self.assertIn(phrase, calls[0]["input"])
 
