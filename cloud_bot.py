@@ -1026,7 +1026,7 @@ def render_interactive_webapp(data: dict) -> str:
                 name, price = raw, ("View details" if app_type != "store" else "Price on request")
             symbol, asset_id, category = "", "", "Other"
         if name.strip():
-            items.append({"name": safe_text(name, "Item", 100), "price": safe_text(price, "Explore", 50), "symbol": symbol, "id": asset_id, "category": category})
+            items.append({"name": safe_text(name, "Item", 15000), "price": safe_text(price, "Explore", 50), "symbol": symbol, "id": asset_id, "category": category})
     if not items:
         # Never present invented products, services, properties or events as real listings.
         # An empty listing is preferable to fabricated business content.
