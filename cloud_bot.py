@@ -916,7 +916,8 @@ def render_interactive_webapp(data: dict) -> str:
 
     title = safe_text(data.get("title"), "My Website", 100).strip() or "My Website"
     desc = safe_text(data.get("desc"), "A better experience starts here.", 15000)
-    raw_items = data.get("items", [])
+    service_types = {"booking", "agency", "fitness"}
+    raw_items = data.get("services", data.get("items", [])) if app_type in service_types else data.get("items", [])
     if isinstance(raw_items, str):
         raw_items = [x.strip() for x in raw_items.split(",") if x.strip()]
     if not isinstance(raw_items, list):
@@ -2367,7 +2368,7 @@ async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     if action == "bi:custom":
         await query.answer()
         context.user_data["awaiting_custom_item"] = True
-        await query.message.reply_text("Type your own item or service. Separate multiple entries with commas.")
+        await query.message.reply_text("Type your own service details. Separate multiple services with commas.")
         return STEP_ITEMS
     if action == "bi:done":
         selected = context.user_data.get("item_selected", [])
@@ -2375,7 +2376,11 @@ async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await query.answer("Please select at least one option first.", show_alert=True)
             return STEP_ITEMS
         app_type = context.user_data.get("build_data", {}).get("type", "store")
-        context.user_data["build_data"]["items"] = ", ".join(selected) if app_type == "store" else selected
+        if app_type in {"booking", "agency", "fitness"}:
+            context.user_data["build_data"]["services"] = selected.copy()
+            context.user_data["build_data"].pop("items", None)
+        else:
+            context.user_data["build_data"]["items"] = ", ".join(selected) if app_type == "store" else selected
         await query.answer("Your selections are saved.")
         await query.edit_message_text("✅ Selection complete: " + ", ".join(selected[:12]))
         await query.message.reply_text("🎨 Step 5: Choose a colour or type the name of your own colour.", reply_markup=theme_keyboard())
@@ -2412,6 +2417,7 @@ def resolve_colour_name(value: str) -> str | None:
     """Convert a plain-language colour name into a safe CSS hex value."""
     name = " ".join(str(value or "").strip().lower().split())
     aliases = {
+        "electric purple": "#BF00FF", "neon purple": "#BF00FF",
         "wine": "#722F37", "wine red": "#722F37", "burgundy": "#800020",
         "maroon": "#800000", "royal blue": "#4169E1", "navy blue": "#000080",
         "midnight blue": "#191970", "sky blue": "#87CEEB", "baby blue": "#89CFF0",
@@ -2726,7 +2732,7 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if chosen == "✍️ Add my own":
         context.user_data["awaiting_custom_item"] = True
         await update.message.reply_text(
-            "Type your own items or services, separated by commas:",
+            "Type your own services, separated by commas:",
             reply_markup=ReplyKeyboardRemove()
         )
         return STEP_ITEMS
