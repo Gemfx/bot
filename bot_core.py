@@ -31,6 +31,7 @@ from discord.ext import commands as discord_commands
 # Google GenAI SDK
 from google import genai
 import social_media_manager as social_manager
+import access_control
 
 load_dotenv()
 
@@ -588,6 +589,99 @@ async def tg_clear_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE):
 intents = discord.Intents.default()
 intents.message_content = True
 discord_bot = discord_commands.Bot(command_prefix="!", intents=intents, help_command=None)
+
+
+@discord_bot.check
+async def require_approved_discord_user(ctx):
+    """All Discord commands require approval, except owner-only administration."""
+    if is_discord_owner(ctx.author.id):
+        return True
+    try:
+        record, created = await asyncio.to_thread(
+            access_control.request_access, "discord", ctx.author.id,
+            getattr(ctx.author, "display_name", str(ctx.author)),
+            getattr(ctx.author, "name", "")
+        )
+        if record.get("status") == "approved":
+            return True
+        if created and DISCORD_OWNER_ID:
+            try:
+                owner = await discord_bot.fetch_user(int(DISCORD_OWNER_ID))
+                await owner.send(
+                    "🔔 NEW BOT ACCESS REQUEST\\n"
+                    f"Name: {getattr(ctx.author, 'display_name', str(ctx.author))}\\n"
+                    f"Discord username: {ctx.author}\\n"
+                    f"Discord ID: {ctx.author.id}\\n"
+                    f"Request: {record['request_id']}\\n"
+                    f"Approve with !approve {record['request_id']} or reject with !reject {record['request_id']}."
+                )
+            except Exception as exc:
+                print(f"[!] Discord access request notification failed: {exc}")
+        await ctx.send("🔐 This bot is invite-only. Your access request is pending owner approval.")
+        return False
+    except Exception as exc:
+        print(f"[!] Discord access check failed closed: {exc}")
+        await ctx.send("Access verification is temporarily unavailable. Please try again later.")
+        return False
+
+
+@discord_bot.command(name="access")
+async def discord_access_list(ctx):
+    if not is_discord_owner(ctx.author.id):
+        return await ctx.send("⛔ Owner-only command.")
+    try:
+        pending = await asyncio.to_thread(access_control.list_pending)
+    except Exception as exc:
+        print(f"[!] Could not list access requests: {exc}")
+        return await ctx.send("Access store unavailable. Check Supabase Storage configuration.")
+    if not pending:
+        return await ctx.send("There are no pending access requests.")
+    lines = ["**Pending access requests**"]
+    for item in pending[:25]:
+        lines.append(
+            f"• `{item.get('request_id')}` | {item.get('platform')} | "
+            f"{item.get('display_name') or 'User'} | ID: `{item.get('user_id')}`"
+        )
+    await ctx.send("\\n".join(lines))
+
+
+async def _discord_decide_access(ctx, request_id, decision):
+    if not is_discord_owner(ctx.author.id):
+        return await ctx.send("⛔ Owner-only command.")
+    try:
+        record = await asyncio.to_thread(
+            access_control.decide_access, request_id, decision, ctx.author.id
+        )
+    except Exception as exc:
+        print(f"[!] Discord access decision could not be saved: {exc}")
+        return await ctx.send("Access store unavailable. Please try again later.")
+    if not record:
+        return await ctx.send("Request not found or already handled.")
+    await ctx.send(
+        f"✅ Access {decision}: {record.get('display_name') or 'User'} "
+        f"({record.get('platform')} ID {record.get('user_id')})."
+    )
+    if record.get("platform") == "discord":
+        try:
+            target = await discord_bot.fetch_user(int(record["user_id"]))
+            await target.send(
+                "✅ Your access has been approved. You can now use the bot."
+                if decision == "approved" else
+                "Your access request was not approved. Contact the bot owner if you think this is a mistake."
+            )
+        except Exception as exc:
+            print(f"[!] Could not notify Discord user about access decision: {exc}")
+
+
+@discord_bot.command(name="approve")
+async def discord_approve_access(ctx, request_id: str):
+    await _discord_decide_access(ctx, request_id, "approved")
+
+
+@discord_bot.command(name="reject")
+async def discord_reject_access(ctx, request_id: str):
+    await _discord_decide_access(ctx, request_id, "rejected")
+
 
 @discord_bot.event
 async def on_ready():
