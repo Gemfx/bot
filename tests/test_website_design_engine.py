@@ -88,6 +88,27 @@ class WebsiteDesignEngineTests(unittest.TestCase):
         self.assertNotIn("<img ", html)
         self.assertIn('class="hero-art"', html)
 
+    def test_distinct_section_images_are_not_reused(self):
+        html = render_designed_website({
+            "title": "Demo Studio",
+            "desc": "A creative studio.",
+            "images": [
+                "https://cdn.example.com/hero.jpg",
+                "https://cdn.example.com/strategy.jpg",
+                "https://cdn.example.com/production.jpg",
+            ],
+            "pages": [{
+                "name": "Home",
+                "content_blocks": [
+                    {"heading": "Strategy", "body": "Plan.", "layout": "image_text", "image_brief": "Strategy"},
+                    {"heading": "Production", "body": "Create.", "layout": "image_text", "image_brief": "Production"},
+                ],
+            }],
+        })
+        self.assertEqual(html.count("https://cdn.example.com/hero.jpg"), 1)
+        self.assertEqual(html.count("https://cdn.example.com/strategy.jpg"), 1)
+        self.assertEqual(html.count("https://cdn.example.com/production.jpg"), 1)
+
     def test_only_verified_contact_destinations_are_rendered(self):
         html = render_designed_website({
             "title": "Demo",
