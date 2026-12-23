@@ -923,7 +923,7 @@ def render_interactive_webapp(data: dict) -> str:
     if not isinstance(raw_items, list):
         raw_items = []
     theme = data.get("theme", "emerald")
-    if not isinstance(theme, str) or theme not in THEME_PALETTES:
+    if not isinstance(theme, str) or (theme not in THEME_PALETTES and theme != "custom"):
         theme = "emerald"
     palette = THEME_PALETTES.get(theme, THEME_PALETTES["emerald"])
     accent = str(data.get("theme_hex") or palette["hex"])
@@ -1138,15 +1138,15 @@ button,a{{font:inherit}}a{{color:inherit;text-decoration:none}}button{{cursor:po
 .announcement{{background:#17201d;color:#fff;text-align:center;padding:10px 16px;font-size:11px;letter-spacing:1.6px;text-transform:uppercase}}
 header{{background:#ffffffed;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:4;backdrop-filter:blur(14px)}}
 .nav{{max-width:1160px;margin:auto;padding:17px 24px;display:flex;align-items:center;justify-content:space-between;gap:20px;position:relative}}.mobile-menu-toggle{{display:none;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;padding:9px 12px;font:inherit;font-weight:750;cursor:pointer}}
-.brand{{font-size:20px;font-weight:850;letter-spacing:-.7px;display:inline-flex;align-items:center;gap:10px}}.brand-mark{{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--accent);margin-right:0}}.brand-logo{{width:auto;height:42px;max-width:150px;object-fit:contain;display:block}}
+.brand{{font-size:20px;font-weight:850;letter-spacing:-.7px;display:inline-flex;align-items:center;gap:10px}}.brand-mark{{display:inline-block;width:9px;height:9px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent-secondary),var(--accent-tertiary));margin-right:0}}.brand-logo{{width:auto;height:42px;max-width:150px;object-fit:contain;display:block}}
 .navlinks{{display:flex;gap:25px;font-size:12px;font-weight:700;color:#59635e}}.navlinks a:hover{{color:var(--accent)}}
-.nav-cta,.primary{{border:0;background:var(--accent);color:#fff;padding:12px 18px;border-radius:999px;font-weight:800;font-size:12px;box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 22%,transparent)}}
+.nav-cta,.primary{{border:0;background:linear-gradient(110deg,var(--accent),var(--accent-secondary),var(--accent-tertiary));color:#fff;padding:12px 18px;border-radius:999px;font-weight:800;font-size:12px;box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 22%,transparent)}}
 .hero{{max-width:1160px;margin:auto;padding:76px 24px 58px;display:grid;grid-template-columns:1.05fr .95fr;gap:42px;align-items:center}}
 .eyebrow{{color:var(--accent);font-size:11px;letter-spacing:2px;font-weight:900;text-transform:uppercase}}
 h1{{font-size:clamp(42px,6.4vw,76px);line-height:1.02;letter-spacing:-3px;margin:17px 0 20px;max-width:700px}}
 .hero-copy{{color:var(--muted);font-size:16px;line-height:1.85;max-width:510px}}
 .hero-actions{{display:flex;gap:12px;flex-wrap:wrap;margin-top:28px}}.secondary{{display:inline-flex;align-items:center;justify-content:center;border:1px solid #dce2dc;padding:12px 18px;border-radius:999px;font-size:12px;font-weight:800;background:white}}
-.hero-art{{min-height:360px;border-radius:28px;position:relative;overflow:hidden;background:radial-gradient(circle at 72% 25%,#fff 0,transparent 30%),linear-gradient(125deg,color-mix(in srgb,var(--accent) 20%,#fff),color-mix(in srgb,var(--accent-secondary) 18%,#fff) 52%,color-mix(in srgb,var(--accent-tertiary) 12%,#fff));box-shadow:0 24px 60px #17201d12}}
+.hero-art{{min-height:360px;border-radius:28px;position:relative;overflow:hidden;background:radial-gradient(circle at 72% 25%,color-mix(in srgb,var(--accent-secondary) 45%,transparent) 0,transparent 34%),linear-gradient(125deg,color-mix(in srgb,var(--accent) 34%,#fff),color-mix(in srgb,var(--accent-secondary) 30%,#fff) 52%,color-mix(in srgb,var(--accent-tertiary) 28%,#fff));box-shadow:0 24px 60px #17201d12}}
 .hero-photo{{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.88;z-index:0}}
 .hero-art:has(.hero-photo:not([src])){{background:linear-gradient(140deg,color-mix(in srgb,var(--accent) 24%,#fff),#dfe7e0 54%,#cbd6cd)}}
 .hero-art-label{{text-shadow:0 1px 16px #ffffffaa;background:#ffffffa8;padding:12px 16px;border-radius:14px;backdrop-filter:blur(8px)}}
@@ -1163,7 +1163,7 @@ h1{{font-size:clamp(42px,6.4vw,76px);line-height:1.02;letter-spacing:-3px;margin
 .section{{max-width:1160px;margin:auto;padding:36px 24px 82px}}.section-head{{display:flex;align-items:end;justify-content:space-between;gap:18px;margin-bottom:26px}}
 h2{{font-size:clamp(28px,4vw,40px);letter-spacing:-1.5px;margin:0}}.section-sub{{color:var(--muted);font-size:13px;margin-top:8px;line-height:1.6}}
 .listing-tools{{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:22px 0 18px}}.listing-controls{{display:flex;align-items:center;gap:10px;flex:1;flex-wrap:wrap}}.listing-search,.listing-sort{{border:1px solid var(--line);border-radius:12px;padding:13px 15px;background:white;color:var(--ink);font:inherit;outline:none;transition:border-color .2s,box-shadow .2s}}.listing-search{{width:min(420px,100%);flex:1}}.listing-sort{{min-width:145px;cursor:pointer}}.listing-search:focus,.listing-sort:focus{{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent)}}.listing-count{{font-size:12px;color:var(--muted);white-space:nowrap}}.empty-results{{display:none;padding:35px 20px;text-align:center;border:1px dashed var(--line);border-radius:16px;color:var(--muted);grid-column:1/-1}}.empty-results.show{{display:block}}
-.experience{{max-width:1160px;margin:0 auto;padding:54px 24px 76px}}.experience-heading{{display:flex;align-items:end;justify-content:space-between;gap:20px;margin-bottom:25px}}.experience-type{{font-size:10px;letter-spacing:1.5px;font-weight:850;color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 28%,white);padding:9px 12px;border-radius:999px}}.experience-grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}}.experience-card{{min-height:170px;padding:23px;border:1px solid var(--line);border-radius:18px;background:var(--surface);display:flex;flex-direction:column;gap:12px}}.experience-card h3{{font-size:19px;letter-spacing:-.5px;margin:0}}.experience-card p{{font-size:13px;line-height:1.7;color:var(--muted);margin:0}}.experience-index{{font-size:10px;letter-spacing:1.5px;font-weight:900;color:var(--accent)}}.experience-page-map{{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:14px}}.experience-page-map .experience-card{{min-height:130px}}.experience-store .experience-card{{border-radius:6px 22px 6px 22px}}.experience-portfolio .experience-card{{border-radius:4px;min-height:210px;justify-content:end}}.experience-restaurant .experience-card{{border-radius:4px 4px 22px 4px}}.experience-real_estate .experience-card{{box-shadow:0 12px 35px #17201d0a}}.experience-education .experience-card{{border-top:4px solid var(--accent)}}.experience-events .experience-card{{border-left:4px solid var(--accent)}}.experience-saas .experience-card{{background:linear-gradient(145deg,var(--surface),color-mix(in srgb,var(--accent) 5%,white))}}.experience-blog .experience-card:nth-child(2n){{transform:translateY(12px)}}.experience-custom .experience-card{{border-style:dashed}}.grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}}
+.experience{{max-width:1160px;margin:0 auto;padding:54px 24px 76px}}.experience-heading{{display:flex;align-items:end;justify-content:space-between;gap:20px;margin-bottom:25px}}.experience-type{{font-size:10px;letter-spacing:1.5px;font-weight:850;color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 28%,white);padding:9px 12px;border-radius:999px}}.experience-grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}}.experience-card{{min-height:170px;padding:23px;border:1px solid var(--line);border-radius:18px;background:var(--surface);display:flex;flex-direction:column;gap:12px}}.experience-card h3{{font-size:19px;letter-spacing:-.5px;margin:0}}.experience-card p{{font-size:13px;line-height:1.7;color:var(--muted);margin:0}}.experience-index{{font-size:10px;letter-spacing:1.5px;font-weight:900;color:var(--accent)}}.experience-page-map{{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:14px}}.experience-page-map .experience-card{{min-height:130px}}.experience-store .experience-card{{border-radius:6px 22px 6px 22px}}.experience-portfolio .experience-card{{border-radius:4px;min-height:210px;justify-content:end}}.experience-restaurant .experience-card{{border-radius:4px 4px 22px 4px}}.experience-real_estate .experience-card{{box-shadow:0 12px 35px #17201d0a}}.experience-education .experience-card{{border-top:4px solid var(--accent-secondary)}}.experience-events .experience-card{{border-left:4px solid var(--accent)}}.experience-saas .experience-card{{background:linear-gradient(145deg,var(--surface),color-mix(in srgb,var(--accent) 5%,white))}}.experience-blog .experience-card:nth-child(2n){{transform:translateY(12px)}}.experience-custom .experience-card{{border-style:dashed}}.grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}}
 .card{{background:var(--surface);border:1px solid var(--line);border-radius:20px;overflow:hidden;box-shadow:0 8px 26px #17201d08;display:flex;flex-direction:column;transition:transform .2s,box-shadow .2s}}
 .card:hover{{transform:translateY(-4px);box-shadow:0 18px 40px #17201d12}}
 .card-art{{height:155px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 20%,white),#e9eee9);display:flex;align-items:center;justify-content:center;color:var(--accent);font-size:40px;font-weight:900}}
@@ -1358,7 +1358,7 @@ body[data-design-style="futuristic"] .secondary{{background:#14233a;color:#edf5f
 body[data-design-style="futuristic"] .announcement,body[data-design-style="futuristic"] footer{{background:#070d18}}
 body[data-design-style="elegant"]{{--radius-card:18px;--shadow-soft:0 18px 50px #17201d10}}
 body[data-design-style="elegant"] h1,body[data-design-style="elegant"] h2{{font-family:Georgia,"Times New Roman",serif;font-weight:500}}
-.hero-art{{background-image:linear-gradient(145deg,color-mix(in srgb,var(--accent) 22%,transparent),transparent),var(--site-background-image)}}
+.hero-art{{background-image:linear-gradient(115deg,color-mix(in srgb,var(--accent) 24%,transparent),color-mix(in srgb,var(--accent-secondary) 18%,transparent) 52%,color-mix(in srgb,var(--accent-tertiary) 22%,transparent)),var(--site-background-image)}}
 .about-inner,footer{{background-image:linear-gradient(115deg,#17201ded,#17201d9c),var(--site-background-image)}}
 @media(prefers-reduced-motion:reduce){{*,*::before,*::after{{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}}}
 
@@ -2368,16 +2368,7 @@ async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     if action == "bi:custom":
         await query.answer()
         context.user_data["awaiting_custom_item"] = True
-        app_type = context.user_data.get("build_data", {}).get("type", "store")
-        entry_noun = {
-            "store": "products", "booking": "services", "agency": "services",
-            "fitness": "fitness services", "portfolio": "portfolio highlights",
-            "restaurant": "menu items", "real_estate": "property types",
-            "education": "courses", "events": "events or ticket options",
-            "saas": "features or plans", "blog": "content categories",
-            "custom": "services or offerings", "crypto": "crypto assets",
-        }.get(app_type, "website content")
-        prompt = f"Type your own {entry_noun}. Separate multiple {entry_noun} with commas."
+        prompt = "Add the entries you want to add. Separate multiple entries with commas."
         await query.message.reply_text(prompt)
         return STEP_ITEMS
     if action == "bi:done":
@@ -2589,9 +2580,7 @@ async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "blog": ("Content Categories", "Select the topics your website will cover."),
             "custom": ("Services or Offerings", "Select what your business offers."),
         }
-        step_label, step_instruction = step_labels.get(
-            app_type, ("Website Content", "Select the content you want to include.")
-        )
+        step_label, step_instruction = ("Services, features or content", "Select the options that best describe what you offer or want to include.")
         options = ITEM_OPTIONS.get(app_type, ["Featured service", "About us", "Contact", "Our story", "Why choose us", "Get started"])
     context.user_data["item_selected"] = []
     context.user_data["item_option_values"] = options
@@ -2734,36 +2723,15 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if value not in selected:
                 selected.append(value)
         context.user_data["awaiting_custom_item"] = False
-        # Save the combined suggested and custom entries, then continue.
-        # Do not show the selection screen again after custom entries are submitted.
-        app_type = context.user_data.get("build_data", {}).get("type", "store")
-        if app_type in {"booking", "agency", "fitness"}:
-            context.user_data["build_data"]["services"] = selected.copy()
-            context.user_data["build_data"].pop("items", None)
-        else:
-            context.user_data["build_data"]["items"] = ", ".join(selected) if app_type == "store" else selected
         await update.message.reply_text(
-            "✅ Your entries have been saved.",
-            reply_markup=ReplyKeyboardRemove()
+            "✅ Your custom entries have been added. You can add more entries or press Done selecting when you're ready.",
+            reply_markup=item_selection_keyboard(context)
         )
-        await update.message.reply_text(
-            "🎨 Step 5: Choose a colour or type your own colour name.",
-            reply_markup=theme_keyboard()
-        )
-        return STEP_THEME
+        return STEP_ITEMS
 
     if chosen == "✍️ Add my own":
         context.user_data["awaiting_custom_item"] = True
-        app_type = context.user_data.get("build_data", {}).get("type", "store")
-        entry_noun = {
-            "store": "products", "booking": "services", "agency": "services",
-            "fitness": "fitness services", "portfolio": "portfolio highlights",
-            "restaurant": "menu items", "real_estate": "property types",
-            "education": "courses", "events": "events or ticket options",
-            "saas": "features or plans", "blog": "content categories",
-            "custom": "services or offerings", "crypto": "crypto assets",
-        }.get(app_type, "website content")
-        prompt = f"Type your own {entry_noun}, separated by commas:"
+        prompt = "Add the entries you want to add, separated by commas:"
         await update.message.reply_text(prompt, reply_markup=ReplyKeyboardRemove())
         return STEP_ITEMS
 
@@ -2856,14 +2824,16 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return STEP_THEME
         build_data["theme"] = action
         build_data.pop("theme_hex", None)
+        build_data.pop("theme_colours", None)
+        context.user_data["awaiting_custom_colour_name"] = False
     else:
         chosen = (update.effective_message.text or "").strip()
         if context.user_data.get("awaiting_custom_colour_name"):
-            colour_names = [part.strip() for part in chosen.split(",") if part.strip()]
-            colour_hexes = [resolve_colour_name(name) for name in colour_names]
+            colour_names = [part.strip() for part in re.split(r",|;|\s+and\s+", chosen, flags=re.IGNORECASE) if part.strip()]
+            colour_hexes = [name.upper() if re.fullmatch(r"#[0-9a-fA-F]{6}", name) else resolve_colour_name(name) for name in colour_names]
             if not colour_names or len(colour_names) > 3 or any(not colour for colour in colour_hexes):
                 await update.effective_message.reply_text(
-                    "I couldn't identify all those colours. Enter up to 3 recognised colour names separated by commas, for example: navy blue, electric purple, white."
+                    "I couldn't identify all those colours. Enter up to 3 colour names or HEX codes, separated by commas or 'and'. Example: navy blue, electric purple and white."
                 )
                 return STEP_THEME
             build_data["theme_hex"] = colour_hexes[0]
@@ -2877,6 +2847,7 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return STEP_THEME
             build_data["theme"] = theme
             build_data.pop("theme_hex", None)
+            build_data.pop("theme_colours", None)
     await update.effective_message.reply_text(
         "✨ Step 6 of 7: Choose the overall visual direction. This applies across the whole website—not only the cards.",
         reply_markup=design_style_keyboard(),
