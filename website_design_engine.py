@@ -112,8 +112,18 @@ def _clean_page_records(data):
                 if label:
                     clean_blocks.append({"heading": label, "body": "", "layout": "text", "image_brief": "", "items": []})
         pages.append({"name": name, "slug": slug, "purpose": _text(page.get("purpose"), 300), "blocks": clean_blocks})
-    if not pages or pages[0]["slug"] != "home":
+    if not pages:
+        pages = [{"name": "Home", "slug": "home", "purpose": _text(data.get("primary_goal") or data.get("desc"), 300), "blocks": []}]
+        if data.get("items") or data.get("services"):
+            pages.append({"name": "Services", "slug": "services", "purpose": "Explore the services and offerings provided by the business.", "blocks": []})
+        if _text(data.get("about_text"), 50000):
+            pages.append({"name": "About", "slug": "about", "purpose": "Learn about the business and its approach.", "blocks": []})
+    if pages[0]["slug"] != "home":
         pages.insert(0, {"name": "Home", "slug": "home", "purpose": _text(data.get("primary_goal") or data.get("desc"), 300), "blocks": []})
+    if (data.get("items") or data.get("services")) and not any(page["slug"] in {"services", "offerings", "products", "menu"} for page in pages):
+        pages.append({"name": "Services", "slug": "services", "purpose": "Explore the services and offerings provided by the business.", "blocks": []})
+    if _text(data.get("about_text"), 50000) and not any(page["slug"] == "about" for page in pages):
+        pages.append({"name": "About", "slug": "about", "purpose": "Learn about the business and its approach.", "blocks": []})
     return pages[:20]
 
 
@@ -167,6 +177,20 @@ def render_designed_website(data: dict) -> str:
     heading_font = font_map.get(font_heading, "Georgia, 'Times New Roman', serif" if style in {"luxury", "elegant"} else "Arial, Helvetica, sans-serif")
     body_font = font_map.get(font_body, "Arial, Helvetica, sans-serif")
     pages = _clean_page_records(data)
+    items_raw = data.get("services", data.get("items", []))
+    if isinstance(items_raw, list):
+        offerings = []
+        for item in items_raw[:60]:
+            if isinstance(item, dict):
+                item_title = _text(item.get("name") or item.get("title"), 120)
+                item_description = _text(item.get("description") or item.get("details"), 400)
+            else:
+                item_title, item_description = _text(item, 120), ""
+            if item_title:
+                offerings.append({"title": item_title, "description": item_description})
+        services_page = next((page for page in pages if page["slug"] in {"services", "offerings", "products", "menu"}), None)
+        if services_page and offerings and not services_page["blocks"]:
+            services_page["blocks"] = [{"heading": "What we offer", "body": "", "layout": "feature_list", "image_brief": "", "items": offerings}]
     if not any(page["slug"] == "contact" for page in pages):
         pages.append({"name": "Contact", "slug": "contact", "purpose": "Contact details and enquiries.", "blocks": []})
     images = []
