@@ -71,7 +71,7 @@ def generate_logo_asset(
     )
     if revision:
         prompt += (
-            "\\n\\nREVISION REQUEST: " + str(revision)[:700]
+            "\n\nREVISION REQUEST: " + str(revision)[:700]
             + ". Preserve the core brand identity and improve only what this instruction requests."
         )
     client = genai.Client(api_key=api_key)
