@@ -2947,7 +2947,7 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     image_warnings.append("The AI hero image could not be published; no unrelated stock image was substituted.")
                     print(f"[!] Generated website image could not be published: {type(image_error).__name__}")
             else:
-                image_warnings.append("No AI hero image was generated. Add a suitable brand image or configure Gemini image generation.")
+                image_warnings.append("No AI hero image was generated. Add a suitable brand image or set GEMINI_API_KEY in Render to enable Gemini image generation.")
         # Generate up to three distinct section visuals only where the AI blueprint asks for them.
         if build_data.get("images") and os.getenv("GEMINI_API_KEY", "").strip():
             image_requests = []
