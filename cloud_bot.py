@@ -1605,8 +1605,8 @@ async def tg_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif field == 'desc' and value and len(value) <= 15000: pass
     elif field == 'items':
         items = [x.strip() for x in value.split(',') if x.strip()]
-        if not items or len(items) > 60 or any(len(item) > 15000 for item in items):
-            await update.message.reply_text('Please provide between 1 and 60 listing names separated by commas.'); return
+        if not items or len(items) > 200 or any(len(item) > 15000 for item in items):
+            await update.message.reply_text('Please provide between 1 and 200 listing names separated by commas.'); return
     elif field == 'images':
         images = [x.strip() for x in value.splitlines() if x.strip()]
         if len(images) == 1 and ',' in images[0]:
@@ -1746,7 +1746,7 @@ async def tg_edit_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if field not in ('title', 'desc', 'items', 'color', 'headline', 'eyebrow', 'section_title', 'section_subtitle', 'images', 'primary_cta', 'secondary_cta', 'about_title', 'about_text'):
             await query.edit_message_text('Invalid edit option.'); return
         pending['field'] = field
-        prompts = {'title':'Send the new website name (max 100 characters).', 'desc':'Send the new description (max 15,000 characters). (For longer text, send a .txt file.)', 'headline':'Send the new hero headline (max 180 characters).', 'eyebrow':'Send the new small top label (max 100 characters).', 'section_title':'Send the new section heading (max 100 characters).', 'section_subtitle':'Send the new section subtitle (max 240 characters).', 'primary_cta':'Send the text for the main hero button (max 40 characters).', 'secondary_cta':'Send the text for the second hero button (max 40 characters).', 'about_title':'Send the heading for the About section (max 100 characters).', 'about_text':'Send the About section text (max 15,000 characters). (For longer text, send a .txt file.)', 'items':'Send the complete listing names, separated by commas (1–60 items).', 'images':'Send 1 to 3 public HTTPS image links. Put each link on a new line (or separate them with commas). These will replace the current website photos.', 'color':'Send a HEX colour, for example #16A34A.'}
+        prompts = {'title':'Send the new website name (max 100 characters).', 'desc':'Send the new description (max 15,000 characters). (For longer text, send a .txt file.)', 'headline':'Send the new hero headline (max 180 characters).', 'eyebrow':'Send the new small top label (max 100 characters).', 'section_title':'Send the new section heading (max 100 characters).', 'section_subtitle':'Send the new section subtitle (max 240 characters).', 'primary_cta':'Send the text for the main hero button (max 40 characters).', 'secondary_cta':'Send the text for the second hero button (max 40 characters).', 'about_title':'Send the heading for the About section (max 100 characters).', 'about_text':'Send the About section text (max 15,000 characters). (For longer text, send a .txt file.)', 'items':'Send the complete listing names, separated by commas (1–200 items).', 'images':'Send 1 to 3 public HTTPS image links. Put each link on a new line (or separate them with commas). These will replace the current website photos.', 'color':'Send a HEX colour, for example #16A34A.'}
         await query.edit_message_text(prompts[field] + '\n\nSend /cancel to stop.')
 
 async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1794,7 +1794,7 @@ async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
         data['desc'] = value
     elif field == 'items':
         values = [part.strip() for part in value.split(',') if part.strip()]
-        if not values or len(values) > 60 or any(len(item) > 15000 for item in values):
+        if not values or len(values) > 200 or any(len(item) > 15000 for item in values):
             await update.message.reply_text('Provide between 1 and 60 listing names, separated by commas.')
             return
         data['items'] = values
@@ -2674,8 +2674,8 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if name and symbol and len(name) <= 100 and len(symbol) <= 20:
                 additions.append({"id": symbol.lower(), "name": name, "symbol": symbol.upper()})
         current = context.user_data.setdefault("build_data", {}).setdefault("items", [])
-        if len(current) + len(additions) > 60:
-            await update.message.reply_text("A Mini-App can contain up to 60 listings. Remove some entries and try again.")
+        if len(current) + len(additions) > 200:
+            await update.message.reply_text("A Mini-App can contain up to 200 listings. Remove some entries and try again.")
             return STEP_ITEMS
         current.extend(additions)
         context.user_data["awaiting_custom_coin"] = False
@@ -2684,19 +2684,25 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if context.user_data.get("awaiting_custom_item"):
         values = [value.strip() for value in chosen.split(",") if value.strip()]
-        if any(len(value) > 15000 for value in values) or len(values) + len(context.user_data.get("item_selected", [])) > 60:
-            await update.message.reply_text("Each entry can contain up to 15,000 characters, with no more than 60 entries in total.")
+        if any(len(value) > 15000 for value in values) or len(values) + len(context.user_data.get("item_selected", [])) > 200:
+            await update.message.reply_text("Each entry can contain up to 15,000 characters, with no more than 200 entries in total.")
             return STEP_ITEMS
         selected = context.user_data.setdefault("item_selected", [])
         for value in values:
             if value not in selected:
                 selected.append(value)
         context.user_data["awaiting_custom_item"] = False
+        app_type = context.user_data.get("build_data", {}).get("type", "store")
+        context.user_data.setdefault("build_data", {})["items"] = ", ".join(selected) if app_type == "store" else selected
         await update.message.reply_text(
-            "Added your entries. Tap more options or press Done selecting.",
-            reply_markup=item_selection_keyboard(context)
+            "✅ Your custom entries have been saved.",
+            reply_markup=ReplyKeyboardRemove()
         )
-        return STEP_ITEMS
+        await update.message.reply_text(
+            "🎨 Step 5: Choose a colour or type your own colour name.",
+            reply_markup=theme_keyboard()
+        )
+        return STEP_THEME
 
     if chosen == "✍️ Add my own":
         context.user_data["awaiting_custom_item"] = True
@@ -2747,7 +2753,7 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     values = [value.strip() for value in chosen.split(",") if value.strip()]
     selected = context.user_data.setdefault("item_selected", [])
-    if any(len(value) > 15000 for value in values) or len(set(selected).union(values)) > 60:
+    if any(len(value) > 15000 for value in values) or len(set(selected).union(values)) > 200:
         await update.message.reply_text("Each entry can contain up to 15,000 characters, with no more than 60 entries in total.")
         return STEP_ITEMS
     for value in values:
