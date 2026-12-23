@@ -27,7 +27,7 @@ def _storage_config():
     if not base or not key or not _BUCKET:
         raise AccessStoreError(
             "Persistent access control requires SUPABASE_URL, "
-            "SUPABASE_SERVICE_ROLE_KEY and SUPABASE_STORAGE_BUCKET."
+            "SUPABASE_SERVICE_ROLE_KEY and a non-empty storage bucket name."
         )
     headers = {"apikey": key}
     if not key.startswith("sb_secret_"):
@@ -35,12 +35,27 @@ def _storage_config():
     return f"{base}/storage/v1/object/{quote(_BUCKET, safe='')}/{quote(_OBJECT, safe='/')}", headers
 
 
+def _raise_storage_error(response, operation):
+    """Raise a useful, credential-safe error for a failed Storage request."""
+    if response.status_code < 400:
+        return
+    body = (response.text or "").strip()
+    secret = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if secret:
+        body = body.replace(secret, "[REDACTED]")
+    # Supabase error bodies are diagnostic text, not credentials. Keep logs bounded.
+    body = body[:1200] or "(empty response body)"
+    raise AccessStoreError(
+        f"Supabase Storage {operation} failed (HTTP {response.status_code}): {body}"
+    )
+
+
 def _read():
     url, headers = _storage_config()
     response = requests.get(url, headers=headers, timeout=_TIMEOUT)
     if response.status_code == 404:
         return {"version": 1, "users": {}}
-    response.raise_for_status()
+    _raise_storage_error(response, "read")
     try:
         data = response.json()
     except ValueError as exc:
@@ -57,7 +72,7 @@ def _write(data):
         url, headers=headers, data=json.dumps(data, separators=(",", ":")).encode("utf-8"),
         timeout=_TIMEOUT,
     )
-    response.raise_for_status()
+    _raise_storage_error(response, "write")
 
 
 def _key(platform, user_id):
