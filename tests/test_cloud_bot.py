@@ -247,6 +247,28 @@ class MiniAppSafetyTests(unittest.TestCase):
         })
         self.assertIn("--accent:#10b981", html)
 
+    def test_plain_language_colour_names_resolve_without_hex_input(self):
+        self.assertEqual(cloud_bot.resolve_colour_name("Wine Red"), "#722F37")
+        self.assertEqual(cloud_bot.resolve_colour_name("navy blue"), "#000080")
+        self.assertEqual(cloud_bot.resolve_colour_name("rebeccapurple"), "#663399")
+        self.assertIsNone(cloud_bot.resolve_colour_name("not a real colour"))
+
+    async def test_custom_colour_step_accepts_a_typed_colour_name(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        message = SimpleNamespace(text="Champagne Gold", reply_text=AsyncMock())
+        update = SimpleNamespace(effective_message=message, callback_query=None)
+        context = SimpleNamespace(user_data={
+            "build_data": {},
+            "awaiting_custom_colour_name": True,
+        })
+        result = await cloud_bot.build_step_theme(update, context)
+        self.assertEqual(result, cloud_bot.STEP_STYLE)
+        self.assertEqual(context.user_data["build_data"]["theme"], "custom")
+        self.assertEqual(context.user_data["build_data"]["theme_hex"], "#F7E7CE")
+        self.assertFalse(context.user_data["awaiting_custom_colour_name"])
+
     def test_mobile_navigation_has_accessible_toggle_and_menu(self):
         html = cloud_bot.render_interactive_webapp({"type": "agency", "title": "Demo"})
         self.assertIn('id="mobileMenuToggle"', html)
