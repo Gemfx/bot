@@ -3276,7 +3276,7 @@ async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data["logo_candidates"] = []
         context.user_data["logo_brief"] = {}
         await update.effective_message.reply_text(
-            "✨ AI LOGO STUDIO\\n\\nFill in the brand details below. Tagline is optional.\\n\\n"
+            "✨ AI LOGO STUDIO\n\nFill in the brand details below. Tagline is optional.\n\n"
             "Brand name: " + str(build_data.get("title", "")) + "\\n"
             "Tagline: \\nIndustry: " + str(build_data.get("type", "")) + "\\n"
             "Brand description: " + str(build_data.get("desc", "")) + "\\n\\n"
