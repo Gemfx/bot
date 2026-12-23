@@ -104,6 +104,32 @@ class WebsiteDesignEngineTests(unittest.TestCase):
         self.assertNotIn("javascript:", html)
         self.assertNotIn("tel:not", html)
 
+    def test_selected_logo_favicon_and_owner_background_are_preserved(self):
+        html = render_designed_website({
+            "title": "Brand House",
+            "desc": "A brand identity studio.",
+            "logo_image": "data:image/png;base64,QUJD",
+            "favicon_image": "data:image/png;base64,REVG",
+            "background_image": "data:image/jpeg;base64,R0hJ",
+            "pages": [{"name": "Home"}],
+        })
+        self.assertIn('src="data:image/png;base64,QUJD"', html)
+        self.assertIn('href="data:image/png;base64,REVG"', html)
+        self.assertIn('src="data:image/jpeg;base64,R0hJ"', html)
+        self.assertIn('class="footer-brand"', html)
+
+    def test_quality_audit_discloses_missing_real_integrations(self):
+        data = {
+            "title": "Demo",
+            "desc": "Demo description.",
+            "pages": [{"name": "Home"}],
+            "forms_requested": True,
+            "features": [{"name": "Customer login and checkout", "kind": "integration"}],
+        }
+        report = website_quality_audit(render_designed_website(data), data)
+        self.assertTrue(any("form-submission endpoint" in warning for warning in report["warnings"]))
+        self.assertTrue(any("checkout" in warning.lower() for warning in report["warnings"]))
+
     def test_quality_audit_checks_pages_and_mobile_navigation(self):
         data = {
             "title": "Demo",
