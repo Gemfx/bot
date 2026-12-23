@@ -300,7 +300,7 @@ async def lifespan(app: FastAPI):
             states={
                 STEP_TYPE:  [CallbackQueryHandler(build_step_type, pattern=r"^builder:type:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_type)],
                 STEP_TITLE: [CallbackQueryHandler(build_step_title, pattern=r"^builder:title:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_title)],
-                STEP_DESC:  [CallbackQueryHandler(build_step_desc, pattern=r"^builder:desc:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_desc)],
+                STEP_DESC:  [CallbackQueryHandler(build_step_desc, pattern=r"^builder:desc:"), MessageHandler(filters.Document.ALL, build_step_desc_document), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_desc)],
                 STEP_ITEMS: [CallbackQueryHandler(build_item_callback, pattern=r"^bi:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
                 STEP_THEME: [CallbackQueryHandler(build_step_theme, pattern=r"^builder:theme:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_theme)],
                 STEP_STYLE: [CallbackQueryHandler(build_step_style, pattern=r"^builder:style:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_style)],
@@ -2477,13 +2477,36 @@ async def build_step_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return STEP_DESC
 
 
+async def build_step_desc_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    document = update.effective_message.document
+    filename = (document.file_name or "").lower()
+    if not filename.endswith((".txt", ".md")):
+        await update.effective_message.reply_text("Please attach a .txt or .md file for a long description.")
+        return STEP_DESC
+    if document.file_size and document.file_size > 200000:
+        await update.effective_message.reply_text("That file is too large. Please keep it under 200 KB.")
+        return STEP_DESC
+    try:
+        telegram_file = await document.get_file()
+        content = await telegram_file.download_as_bytearray()
+        description = bytes(content).decode("utf-8").strip()
+    except Exception:
+        await update.effective_message.reply_text("I couldn't read that file. Please use a UTF-8 .txt or .md file.")
+        return STEP_DESC
+    if not description or len(description) > 15000:
+        await update.effective_message.reply_text("Your description must contain 1 to 15,000 characters.")
+        return STEP_DESC
+    context.user_data["uploaded_custom_desc"] = description
+    return await build_step_desc(update, context)
+
+
 async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.callback_query:
         await update.callback_query.answer()
         raw = (update.callback_query.data or "").rsplit(":", 1)[-1]
         if raw == "custom":
             await update.callback_query.edit_message_text("Write your website description.")
-            await update.effective_message.reply_text("Type your own description or tagline:")
+            await update.effective_message.reply_text("Type your own description or tagline (up to 15,000 characters). For more than Telegram’s 4,096-character message limit, attach a .txt or .md file.")
             return STEP_DESC
         try:
             index = int(raw)
@@ -2493,10 +2516,10 @@ async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
             chosen = ""
         await update.callback_query.edit_message_text("Website description selected.")
     else:
-        chosen = (update.effective_message.text or "").strip()
+        chosen = context.user_data.pop("uploaded_custom_desc", None) or (update.effective_message.text or "").strip()
         if chosen == "✍️ Write my own description":
             context.user_data["awaiting_custom_desc"] = True
-            await update.effective_message.reply_text("Type your own description or tagline:", reply_markup=ReplyKeyboardRemove())
+            await update.effective_message.reply_text("Type your own description or tagline (up to 15,000 characters). For more than Telegram’s 4,096-character message limit, attach a .txt or .md file:", reply_markup=ReplyKeyboardRemove())
             return STEP_DESC
     if not chosen or len(chosen) > 15000:
         await update.effective_message.reply_text("Please enter a description between 1 and 15,000 characters. For text longer than Telegram's message limit, send it as a .txt file.")
