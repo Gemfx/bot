@@ -3490,18 +3490,21 @@ async def _generate_logo_preview(update: Update, context: ContextTypes.DEFAULT_T
     try:
         candidates = context.user_data.setdefault("logo_candidates", [])
         previous_id = candidates[-1].get("interaction_id", "") if continue_previous and candidates else ""
-        result = await asyncio.to_thread(
-            generate_logo_asset,
-            brand_name=brief.get("brand_name", ""),
-            tagline=brief.get("tagline", ""),
-            industry=brief.get("industry", ""),
-            description=brief.get("description", ""),
-            style=brief.get("style", "modern"),
-            colours=brief.get("colours", ""),
-            symbol_preferences=brief.get("symbol_preferences", ""),
-            instructions=brief.get("instructions", ""),
-            revision=revision,
-            previous_interaction_id=previous_id,
+        result = await asyncio.wait_for(
+            asyncio.to_thread(
+                generate_logo_asset,
+                brand_name=brief.get("brand_name", ""),
+                tagline=brief.get("tagline", ""),
+                industry=brief.get("industry", ""),
+                description=brief.get("description", ""),
+                style=brief.get("style", "modern"),
+                colours=brief.get("colours", ""),
+                symbol_preferences=brief.get("symbol_preferences", ""),
+                instructions=brief.get("instructions", ""),
+                revision=revision,
+                previous_interaction_id=previous_id,
+            ),
+            timeout=120,
         )
         candidates.append(result)
         context.user_data["logo_candidates"] = candidates[-6:]
@@ -3534,7 +3537,10 @@ async def _generate_logo_preview(update: Update, context: ContextTypes.DEFAULT_T
             await status.delete()
         except Exception:
             pass
-        message = str(exc)[:450] if isinstance(exc, (RuntimeError, ValueError)) else "Unexpected image-provider error. Check the Render logs."
+        if isinstance(exc, asyncio.TimeoutError):
+            message = "Gemini took too long to generate the logo (over 2 minutes). Please try again. If this keeps happening, check the Render logs and Gemini service status."
+        else:
+            message = str(exc)[:450] if isinstance(exc, (RuntimeError, ValueError)) else "Unexpected image-provider error. Check the Render logs."
         await update.effective_message.reply_text("❌ " + message)
         return STEP_ASSETS
 
