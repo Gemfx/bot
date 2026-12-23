@@ -30,7 +30,7 @@ from telegram.request import HTTPXRequest
 
 from telethon import TelegramClient
 from telethon.sessions import StringSession
-from website_image_generation import generate_hero_image_data_uri
+from website_image_generation import generate_hero_image_data_uri, generate_logo_data_uri
 import social_media_manager as social_manager
 from website_prompt_builder import parse_website_prompt
 
@@ -2648,6 +2648,18 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
     user_id = update.effective_user.id
     try:
         site_id = f"app_{uuid.uuid4().hex[:8]}"
+        if build_data.get("generate_logo") and not build_data.get("logo_image"):
+            generated_logo = await asyncio.to_thread(
+                generate_logo_data_uri,
+                build_data.get("title", "Business website"),
+                build_data.get("desc", ""),
+                build_data.get("type", "custom"),
+                build_data.get("design_style", "modern"),
+            )
+            if generated_logo:
+                build_data["logo_image"] = generated_logo
+            else:
+                print("[!] AI logo was unavailable; continuing without a generated logo.")
         generated_image = await asyncio.to_thread(
             generate_hero_image_data_uri,
             build_data.get("title", "Business website"),
