@@ -83,6 +83,23 @@ def _clean_features(value):
     return features
 
 
+
+def _clean_action_records(value, fields, maximum_items=40):
+    """Keep explicit action/dependency records without accepting malformed model output."""
+    if not isinstance(value, list):
+        return []
+    records = []
+    seen = set()
+    for item in value[:maximum_items]:
+        if not isinstance(item, dict):
+            continue
+        record = {key: _clean_text(item.get(key), limit) for key, limit in fields}
+        identity = tuple(record.values())
+        if any(record.values()) and identity not in seen:
+            seen.add(identity)
+            records.append(record)
+    return records
+
 def parse_website_prompt(prompt: str) -> dict:
     """Extract a structured, validated website blueprint from a natural-language prompt."""
     prompt = str(prompt or "").strip()
@@ -214,8 +231,8 @@ def parse_website_prompt(prompt: str) -> dict:
         "content_requirements": _clean_string_list(data.get("content_requirements"), 40, 15000),
         "assets_needed": _clean_string_list(data.get("assets_needed"), 30, 140),
         "user_flows": _clean_string_list(data.get("user_flows"), 20, 240),
-        "interaction_map": _clean_features(data.get("interaction_map")),
-        "setup_requirements": _clean_features(data.get("setup_requirements")),
+        "interaction_map": _clean_action_records(data.get("interaction_map"), [("element", 100), ("action", 180), ("destination_or_result", 180), ("implementation", 240), ("status", 40)], 60),
+        "setup_requirements": _clean_action_records(data.get("setup_requirements"), [("needed", 160), ("reason", 200), ("feature", 120), ("how_to_provide", 200), ("can_continue_without", 160)], 40),
         "theme": "custom" if theme_hex else theme,
         "theme_hex": theme_hex,
         "design_style": style,
