@@ -2368,7 +2368,9 @@ async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     if action == "bi:custom":
         await query.answer()
         context.user_data["awaiting_custom_item"] = True
-        await query.message.reply_text("Type your own service details. Separate multiple services with commas.")
+        app_type = context.user_data.get("build_data", {}).get("type", "store")
+        prompt = "Type your own service details. Separate multiple services with commas." if app_type in {"booking", "agency", "fitness"} else "Type your own entries. Separate multiple entries with commas."
+        await query.message.reply_text(prompt)
         return STEP_ITEMS
     if action == "bi:done":
         selected = context.user_data.get("item_selected", [])
@@ -2731,10 +2733,9 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if chosen == "✍️ Add my own":
         context.user_data["awaiting_custom_item"] = True
-        await update.message.reply_text(
-            "Type your own services, separated by commas:",
-            reply_markup=ReplyKeyboardRemove()
-        )
+        app_type = context.user_data.get("build_data", {}).get("type", "store")
+        prompt = "Type your own services, separated by commas:" if app_type in {"booking", "agency", "fitness"} else "Type your own entries, separated by commas:"
+        await update.message.reply_text(prompt, reply_markup=ReplyKeyboardRemove())
         return STEP_ITEMS
 
     if chosen.startswith("✅ Done selecting"):
@@ -2746,7 +2747,11 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return STEP_ITEMS
         app_type = context.user_data.get("build_data", {}).get("type", "store")
-        context.user_data["build_data"]["items"] = ", ".join(selected) if app_type == "store" else selected
+        if app_type in {"booking", "agency", "fitness"}:
+            context.user_data["build_data"]["services"] = selected.copy()
+            context.user_data["build_data"].pop("items", None)
+        else:
+            context.user_data["build_data"]["items"] = ", ".join(selected) if app_type == "store" else selected
         await update.message.reply_text(
             "✅ Selection complete: " + ", ".join(selected[:12]),
             reply_markup=ReplyKeyboardRemove()
