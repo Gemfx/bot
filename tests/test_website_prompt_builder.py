@@ -32,6 +32,13 @@ class WebsitePromptBuilderTests(unittest.TestCase):
             "navigation": ["Home", "Work", "Contact"],
             "theme": "gold",
             "design_style": "luxury",
+            "about_text": "We help growing businesses build clear brands.",
+            "contact_details": {
+                "email": "hello@example.com",
+                "phone": "+2348000000000",
+                "social_links": ["https://instagram.com/example"]
+            },
+            "forms_requested": False,
         })
 
         result = website_prompt_builder.parse_website_prompt(
@@ -48,6 +55,11 @@ class WebsitePromptBuilderTests(unittest.TestCase):
         self.assertEqual(result["navigation"], ["Home", "Work", "Contact"])
         self.assertEqual(result["theme"], "gold")
         self.assertEqual(result["design_style"], "luxury")
+        self.assertEqual(result["about_text"], "We help growing businesses build clear brands.")
+        self.assertEqual(result["contact_details"]["email"], "hello@example.com")
+        self.assertEqual(result["contact_details"]["phone"], "+2348000000000")
+        self.assertEqual(result["contact_details"]["social_links"], ["https://instagram.com/example"])
+        self.assertFalse(result["forms_requested"])
         client.models.generate_content.assert_called_once()
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False)
