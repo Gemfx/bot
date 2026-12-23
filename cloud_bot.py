@@ -2693,16 +2693,26 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 selected.append(value)
         context.user_data["awaiting_custom_item"] = False
         app_type = context.user_data.get("build_data", {}).get("type", "store")
-        context.user_data.setdefault("build_data", {})["items"] = ", ".join(selected) if app_type == "store" else selected
+        if app_type == "store":
+            context.user_data.setdefault("build_data", {})["items"] = ", ".join(selected)
+            await update.message.reply_text(
+                "✅ Your custom entries have been saved.",
+                reply_markup=ReplyKeyboardRemove()
+            )
+            await update.message.reply_text(
+                "🎨 Step 5: Choose a colour or type your own colour name.",
+                reply_markup=theme_keyboard()
+            )
+            return STEP_THEME
+
+        # Non-store flows (including service websites) stay on the entries
+        # stage so the user can review/add more suggestions and explicitly
+        # choose Done selecting before moving to the next stage.
         await update.message.reply_text(
-            "✅ Your custom entries have been saved.",
-            reply_markup=ReplyKeyboardRemove()
+            "✅ Your custom entries have been added. You can add more entries or press Done selecting when you're ready.",
+            reply_markup=item_selection_keyboard(context)
         )
-        await update.message.reply_text(
-            "🎨 Step 5: Choose a colour or type your own colour name.",
-            reply_markup=theme_keyboard()
-        )
-        return STEP_THEME
+        return STEP_ITEMS
 
     if chosen == "✍️ Add my own":
         context.user_data["awaiting_custom_item"] = True
