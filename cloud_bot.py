@@ -1967,7 +1967,7 @@ async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_
         else:
             rendered = [f"• {str(value)[:150]}" for value in values[:limit]]
         suffix = f"\n• +{len(values) - limit} more" if len(values) > limit else ""
-        return label + ":\n" + "\n".join(rendered) + suffix
+        return label + ":\n" + "\\n".join(rendered) + suffix
 
     page_lines = preview_lines("Pages", build_data.get("pages", []), 10)
     feature_lines = preview_lines("Features", build_data.get("features", []), 12)
@@ -3279,7 +3279,7 @@ async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "✨ AI LOGO STUDIO\n\nFill in the brand details below. Tagline is optional.\n\n"
             "Brand name: " + str(build_data.get("title", "")) + "\n"
             "Tagline: \nIndustry: " + str(build_data.get("type", "")) + "\n"
-            "Brand description: " + str(build_data.get("desc", "")) + "\\n\\n"
+            "Brand description: " + str(build_data.get("desc", "")) + "\n\n"
             "You can edit any of these before sending."
         )
         return STEP_ASSETS
