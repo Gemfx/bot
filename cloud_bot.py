@@ -2948,6 +2948,51 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     print(f"[!] Generated website image could not be published: {type(image_error).__name__}")
             else:
                 image_warnings.append("No AI hero image was generated. Add a suitable brand image or configure Gemini image generation.")
+        # Generate up to three distinct section visuals only where the AI blueprint asks for them.
+        if build_data.get("images") and os.getenv("GEMINI_API_KEY", "").strip():
+            image_requests = []
+            for page in build_data.get("pages", []) if isinstance(build_data.get("pages"), list) else []:
+                if not isinstance(page, dict):
+                    continue
+                for block in page.get("content_blocks", []) if isinstance(page.get("content_blocks"), list) else []:
+                    if isinstance(block, dict) and str(block.get("image_brief", "")).strip():
+                        image_requests.append(str(block.get("image_brief", "")).strip())
+            existing_images = list(build_data.get("images", [])) if isinstance(build_data.get("images"), list) else []
+            for image_index, image_brief in enumerate(image_requests[len(existing_images) - 1:len(existing_images) + 2], start=len(existing_images)):
+                try:
+                    section_image = await asyncio.to_thread(
+                        generate_hero_image_data_uri,
+                        build_data.get("title", "Business website"),
+                        build_data.get("desc", ""),
+                        build_data.get("type", "custom"),
+                        build_data.get("design_style", "modern"),
+                        build_data.get("design_direction", ""),
+                        image_brief,
+                    )
+                    if not section_image:
+                        image_warnings.append("One requested section image could not be generated; no unrelated image was substituted.")
+                        continue
+                    section_bytes = base64.b64decode(section_image.split(",", 1)[1], validate=True)
+                    asset_name = f"section-{image_index}"
+                    storage_path = f"sites/{site_id}-{asset_name}.jpg"
+                    await asyncio.to_thread(
+                        supabase_storage_request,
+                        "POST", storage_path,
+                        data=section_bytes,
+                        headers={"Content-Type": "image/jpeg", "x-upsert": "true"},
+                    )
+                    verified = await asyncio.to_thread(supabase_storage_request, "GET", storage_path)
+                    if verified.content != section_bytes:
+                        raise RuntimeError("Section image storage verification failed.")
+                    asset_base_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+                    parsed_asset_base = urlparse(asset_base_url)
+                    if parsed_asset_base.scheme != "https" or not parsed_asset_base.hostname:
+                        raise RuntimeError("A public HTTPS service URL is unavailable for section images.")
+                    existing_images.append(f"{asset_base_url}/assets/{site_id}/{asset_name}.jpg")
+                except Exception as section_error:
+                    image_warnings.append("One requested section image could not be published; no unrelated image was substituted.")
+                    print(f"[!] Section image {image_index} failed: {type(section_error).__name__}")
+            build_data["images"] = existing_images
         html_code = render_designed_website(build_data)
         quality_report = website_quality_audit(html_code, build_data)
         if not quality_report["passed"]:
