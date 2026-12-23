@@ -703,7 +703,17 @@ async def on_ready():
 
 @discord_bot.command(name="start")
 async def discord_start(ctx):
-    await ctx.send("Welcome! Use !help to see the available bot features.")
+    await ctx.send(
+        "👋 **Welcome to Shadowsmeinbot!**\\n\\n"
+        "Your all-in-one AI assistant is ready to help you create, explore and build.\\n\\n"
+        "🤖 AI chat and assistance\\n"
+        "🎨 Image and logo generation\\n"
+        "🌐 Website and web-app creation\\n"
+        "💹 Cryptocurrency price lookups\\n"
+        "📱 Social media tools\\n\\n"
+        "Use `!help` to see the available commands.\\n"
+        "🚀 Welcome aboard!"
+    )
 
 
 @discord_bot.command(name="help")
