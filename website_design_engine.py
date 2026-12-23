@@ -295,7 +295,7 @@ def website_quality_audit(html_code: str, data: dict) -> dict:
         if not re.search(r'\balt=', match.group(1), flags=re.IGNORECASE):
             issues.append("An image is missing alternative text.")
             break
-    if not data.get("images"):
+    if not data.get("images") and not data.get("background_image"):
         warnings.append("No verified image asset was supplied or generated; the design uses a deliberate graphic composition instead of unrelated stock photography.")
     if data.get("forms_requested") and not _safe_contact_links(data.get("contact_details")):
         warnings.append("A requested form has no verified submission destination. Do not present a fake success state; provide a real endpoint before enabling submission.")
