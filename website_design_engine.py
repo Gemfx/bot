@@ -121,7 +121,7 @@ def _section_html(block, index, images):
     heading = _text(block.get("heading"), 120)
     body = _text(block.get("body"), 1800)
     layout = block.get("layout", "text")
-    image = images[index % len(images)] if images else ""
+    image = images[index] if index < len(images) and block.get("image_brief") else ""
     image_html = (
         f'<figure class="section-visual"><img src="{html.escape(image, quote=True)}" alt="{html.escape(heading or "Section visual", quote=True)}" loading="lazy"></figure>'
         if image else ""
@@ -167,6 +167,8 @@ def render_designed_website(data: dict) -> str:
     heading_font = font_map.get(font_heading, "Georgia, 'Times New Roman', serif" if style in {"luxury", "elegant"} else "Arial, Helvetica, sans-serif")
     body_font = font_map.get(font_body, "Arial, Helvetica, sans-serif")
     pages = _clean_page_records(data)
+    if not any(page["slug"] == "contact" for page in pages):
+        pages.append({"name": "Contact", "slug": "contact", "purpose": "Contact details and enquiries.", "blocks": []})
     images = []
     for url in data.get("images", []) if isinstance(data.get("images"), list) else []:
         safe = _safe_https(url)
@@ -191,7 +193,7 @@ def render_designed_website(data: dict) -> str:
                 + (f'<div class="hero-image"><img src="{html.escape(images[0], quote=True)}" alt="{html.escape(title, quote=True)}" fetchpriority="high"></div>' if images else '<div class="hero-art" aria-hidden="true"></div>')
                 + '</section>'
             )
-            block_markup = "".join(_section_html(block, i, images[1:] or images) for i, block in enumerate(blocks))
+            block_markup = "".join(_section_html(block, i, images[1:]) for i, block in enumerate(blocks))
             if not block_markup:
                 block_markup = '<section class="content-block"><div class="block-copy"><h2>' + html.escape(_text(data.get("primary_goal"), 160, "Explore the website")) + '</h2><p>' + html.escape(description) + '</p></div></section>'
             page_content = hero + block_markup
@@ -199,7 +201,7 @@ def render_designed_website(data: dict) -> str:
             intro = f'<header class="page-intro"><p class="eyebrow">{html.escape(page["name"].upper())}</p><h1>{html.escape(page["name"])}</h1><p>{html.escape(page["purpose"])}</p></header>'
             if page["slug"] == "about" and _text(data.get("about_text"), 50000):
                 intro += f'<section class="content-block layout-text"><div class="block-copy"><p>{html.escape(_text(data.get("about_text"), 50000))}</p></div></section>'
-            block_markup = "".join(_section_html(block, i, images) for i, block in enumerate(blocks))
+            block_markup = "".join(_section_html(block, i, images[1:]) for i, block in enumerate(blocks))
             page_content = intro + block_markup
             if page["slug"] == "contact":
                 contact_html = "".join(f'<a class="contact-link" href="{html.escape(url, quote=True)}">{html.escape(label)} <span aria-hidden="true">↗</span></a>' for label, url in contact_links)
