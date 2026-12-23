@@ -2358,7 +2358,7 @@ def item_selection_keyboard(context):
         keyboard.append(row)
     keyboard.append([
         InlineKeyboardButton("✍️ Add my own", callback_data="bi:custom"),
-        InlineKeyboardButton(f"Done ({len(selected)})", callback_data="bi:done"),
+        InlineKeyboardButton(f"✅ Done selecting ({len(selected)})", callback_data="bi:done"),
     ])
     return InlineKeyboardMarkup(keyboard)
 
