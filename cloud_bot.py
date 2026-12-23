@@ -1017,7 +1017,7 @@ def render_interactive_webapp(data: dict) -> str:
             asset_id = safe_text(item.get("id", ""), "", 100)
             category = safe_text(item.get("category", ""), "", 60).strip() or "Other"
         else:
-            raw = safe_text(item, "Item", 180)
+            raw = safe_text(item, "Item", 15000)
             if " - " in raw:
                 name, price = [part.strip() for part in raw.split(" - ", 1)]
             elif ":" in raw:
@@ -1604,8 +1604,8 @@ async def tg_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if field == 'title' and value and len(value) <= 100: pass
     elif field == 'desc' and value and len(value) <= 15000: pass
     elif field == 'items':
-        items = [x.strip()[:180] for x in value.split(',') if x.strip()]
-        if not items or len(items) > 60:
+        items = [x.strip() for x in value.split(',') if x.strip()]
+        if not items or len(items) > 60 or any(len(item) > 15000 for item in items):
             await update.message.reply_text('Please provide between 1 and 60 listing names separated by commas.'); return
     elif field == 'images':
         images = [x.strip() for x in value.splitlines() if x.strip()]
@@ -1793,8 +1793,8 @@ async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif field in ('desc', 'description') and value and len(value) <= 15000:
         data['desc'] = value
     elif field == 'items':
-        values = [part.strip()[:180] for part in value.split(',') if part.strip()]
-        if not values or len(values) > 60:
+        values = [part.strip() for part in value.split(',') if part.strip()]
+        if not values or len(values) > 60 or any(len(item) > 15000 for item in values):
             await update.message.reply_text('Provide between 1 and 60 listing names, separated by commas.')
             return
         data['items'] = values
@@ -2684,8 +2684,8 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if context.user_data.get("awaiting_custom_item"):
         values = [value.strip() for value in chosen.split(",") if value.strip()]
-        if any(len(value) > 180 for value in values) or len(values) + len(context.user_data.get("item_selected", [])) > 60:
-            await update.message.reply_text("Each listing must be 180 characters or fewer, with no more than 60 listings in total.")
+        if any(len(value) > 15000 for value in values) or len(values) + len(context.user_data.get("item_selected", [])) > 60:
+            await update.message.reply_text("Each entry can contain up to 15,000 characters, with no more than 60 entries in total.")
             return STEP_ITEMS
         selected = context.user_data.setdefault("item_selected", [])
         for value in values:
@@ -2747,8 +2747,8 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     values = [value.strip() for value in chosen.split(",") if value.strip()]
     selected = context.user_data.setdefault("item_selected", [])
-    if any(len(value) > 180 for value in values) or len(set(selected).union(values)) > 60:
-        await update.message.reply_text("Each listing must be 180 characters or fewer, with no more than 60 listings in total.")
+    if any(len(value) > 15000 for value in values) or len(set(selected).union(values)) > 60:
+        await update.message.reply_text("Each entry can contain up to 15,000 characters, with no more than 60 entries in total.")
         return STEP_ITEMS
     for value in values:
         if value not in selected:
