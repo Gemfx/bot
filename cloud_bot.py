@@ -2734,13 +2734,23 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if value not in selected:
                 selected.append(value)
         context.user_data["awaiting_custom_item"] = False
-        # Keep every website type in the same selection stage after custom
-        # entries are added. The user chooses Done selecting to continue.
+        # Save the combined suggested and custom entries, then continue.
+        # Do not show the selection screen again after custom entries are submitted.
+        app_type = context.user_data.get("build_data", {}).get("type", "store")
+        if app_type in {"booking", "agency", "fitness"}:
+            context.user_data["build_data"]["services"] = selected.copy()
+            context.user_data["build_data"].pop("items", None)
+        else:
+            context.user_data["build_data"]["items"] = ", ".join(selected) if app_type == "store" else selected
         await update.message.reply_text(
-            "✅ Your entries have been added to your selection. You can add more or choose Done selecting when you're ready.",
-            reply_markup=item_selection_keyboard(context)
+            "✅ Your entries have been saved.",
+            reply_markup=ReplyKeyboardRemove()
         )
-        return STEP_ITEMS
+        await update.message.reply_text(
+            "🎨 Step 5: Choose a colour or type your own colour name.",
+            reply_markup=theme_keyboard()
+        )
+        return STEP_THEME
 
     if chosen == "✍️ Add my own":
         context.user_data["awaiting_custom_item"] = True
