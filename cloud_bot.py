@@ -2656,7 +2656,7 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return STEP_ITEMS
         current.extend(additions)
         context.user_data["awaiting_custom_coin"] = False
-        await update.message.reply_text("🎨 Choose a colour or enter your own HEX colour:", reply_markup=theme_keyboard())
+        await update.message.reply_text("🎨 Choose a colour or type the name of your own colour:", reply_markup=theme_keyboard())
         return STEP_THEME
 
     if context.user_data.get("awaiting_custom_item"):
