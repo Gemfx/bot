@@ -92,9 +92,9 @@ class WebsiteImageGenerationTests(unittest.TestCase):
             with self.assertLogs("website_image_generation", level="ERROR") as captured:
                 with self.assertRaisesRegex(RuntimeError, "BadRequestError, HTTP 400"):
                     generate_logo_asset("Demo")
-        output = "\\n".join(captured.output)
+        output = "\n".join(captured.output)
         self.assertIn("Invalid response_format for this model", output)
-        self.assertIn("HTTP 400", output)
+        self.assertIn("status=400", output)
         self.assertIn("[REDACTED]", output)
         self.assertNotIn("key=test-key", output)
 
