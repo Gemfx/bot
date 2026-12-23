@@ -166,7 +166,7 @@ def parse_website_prompt(prompt: str) -> dict:
         style = "modern"
     theme = _clean_text(data.get("theme"), 30, "slate").lower()
     if theme not in ALLOWED_THEMES:
-        theme = "emerald"
+        theme = "slate"
     theme_hex = _clean_text(data.get("theme_hex"), 7)
     if theme_hex and not re.fullmatch(r"#[0-9a-fA-F]{6}", theme_hex):
         theme_hex = ""
