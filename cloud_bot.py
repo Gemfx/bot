@@ -1782,6 +1782,8 @@ async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return ConversationHandler.END
 
     context.user_data["build_data"] = {}
+    context.user_data.pop("website_details_intake_done", None)
+    context.user_data.pop("website_original_prompt", None)
     keyboard = [
         ["🛍 E-Commerce Store", "📅 Booking Website"],
         ["🌐 Portfolio", "🏢 Business / Agency"],
@@ -1942,6 +1944,8 @@ async def build_step_prompt_review(update: Update, context: ContextTypes.DEFAULT
         return await publish_built_site(update, context)
     if choice == "📋 Paste a revised prompt":
         context.user_data["build_data"] = {}
+        context.user_data.pop("website_details_intake_done", None)
+        context.user_data.pop("website_original_prompt", None)
         await update.message.reply_text(
             "Paste your revised website prompt (20–50,000 characters), or attach a .txt/.md file:",
             reply_markup=ReplyKeyboardRemove(),
@@ -2695,7 +2699,7 @@ async def build_step_style(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def build_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Clear the active wizard data so the next /build starts cleanly.
     for key in ("build_data", "awaiting_custom_type", "awaiting_custom_items",
-                "awaiting_custom_theme", "selected_build_items"):
+                "awaiting_custom_theme", "selected_build_items", "website_details_intake_done", "website_original_prompt"):
         context.user_data.pop(key, None)
     message = update.effective_message
     if message:
