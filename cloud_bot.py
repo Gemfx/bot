@@ -407,6 +407,7 @@ DYNAMIC_CONFIG = {
 
 telethon_client_one = None
 tg_app_global = None
+telegram_service_ready = False
 discord_bot_global = None
 discord_task = None
 
@@ -415,6 +416,13 @@ TICKER_MAP = {
     "sol": "solana", "bnb": "binancecoin", "xrp": "ripple",
     "doge": "dogecoin", "ada": "cardano"
 }
+
+async def telegram_error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Log Telegram handler failures with the associated update ID."""
+    update_id = getattr(update, "update_id", None)
+    error = context.error
+    print(f"[!] Telegram update handler failed: update_id={update_id}, error_type={type(error).__name__}, error={error!r}")
+
 
 THEME_PALETTES = {
     "emerald": {"label": "Emerald", "hex": "#10b981"},
@@ -434,7 +442,8 @@ THEME_PALETTES = {
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global tg_app_global, telethon_client_one
+    global tg_app_global, telethon_client_one, telegram_service_ready
+    telegram_service_ready = False
 
     if TELEGRAM_TOKEN:
         tg_app_global = ApplicationBuilder().token(TELEGRAM_TOKEN).request(HTTPXRequest(connect_timeout=30.0, read_timeout=30.0)).build()
@@ -477,6 +486,7 @@ async def lifespan(app: FastAPI):
         tg_app_global.add_handler(CallbackQueryHandler(tg_edit_preview_callback, pattern=r'^editpreview:'))
         tg_app_global.add_handler(CallbackQueryHandler(tg_app_dashboard_callback, pattern="^appdash:"))
         tg_app_global.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, tg_edit_value))
+        tg_app_global.add_error_handler(telegram_error_handler)
 
         await tg_app_global.initialize()
         await tg_app_global.start()
@@ -518,14 +528,32 @@ async def lifespan(app: FastAPI):
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", TELEGRAM_WEBHOOK_SECRET):
                 raise RuntimeError("TELEGRAM_WEBHOOK_SECRET must contain 1-256 letters, numbers, underscores or hyphens.")
             webhook_url = f"{webhook_base}{TELEGRAM_WEBHOOK_PATH}"
-            await tg_app_global.bot.set_webhook(
-                url=webhook_url,
-                secret_token=TELEGRAM_WEBHOOK_SECRET,
-                allowed_updates=Update.ALL_TYPES,
-                drop_pending_updates=False,
-                max_connections=10,
-            )
-            print("[+] Telegram webhook configured.")
+            # Re-register and verify on every process start; retry transient API/network failures.
+            last_webhook_error = None
+            for attempt in range(1, 4):
+                try:
+                    await tg_app_global.bot.set_webhook(
+                        url=webhook_url,
+                        secret_token=TELEGRAM_WEBHOOK_SECRET,
+                        allowed_updates=Update.ALL_TYPES,
+                        drop_pending_updates=False,
+                        max_connections=10,
+                    )
+                    webhook_info = await tg_app_global.bot.get_webhook_info()
+                    if webhook_info.url != webhook_url:
+                        raise RuntimeError("Telegram webhook URL verification failed.")
+                    print(f"[+] Telegram webhook verified: pending_updates={webhook_info.pending_update_count}, max_connections={webhook_info.max_connections}.")
+                    if webhook_info.last_error_message:
+                        print(f"[!] Telegram reports a previous webhook delivery error: {webhook_info.last_error_message}")
+                    last_webhook_error = None
+                    break
+                except Exception as exc:
+                    last_webhook_error = exc
+                    print(f"[!] Telegram webhook setup attempt {attempt}/3 failed: {type(exc).__name__}: {exc}")
+                    if attempt < 3:
+                        await asyncio.sleep(2 ** attempt)
+            if last_webhook_error is not None:
+                raise RuntimeError("Telegram webhook could not be configured after 3 attempts.") from last_webhook_error
         elif TELEGRAM_UPDATE_MODE == "polling":
             # Webhooks and getUpdates are mutually exclusive. Remove any
             # previously registered webhook while preserving pending updates.
@@ -570,9 +598,11 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             print(f"[!] Failed Account-1: {e}")
 
+    telegram_service_ready = bool(tg_app_global is not None and TELEGRAM_UPDATE_MODE in {"webhook", "polling"})
     print("[+] Cloud Bot & Interactive Builder started.")
     yield
 
+    telegram_service_ready = False
     if discord_bot_global and not discord_bot_global.is_closed():
         await discord_bot_global.close()
     if discord_task:
@@ -595,7 +625,7 @@ async def telegram_webhook(request: Request):
     """Receive Telegram updates when webhook mode is explicitly enabled."""
     if TELEGRAM_UPDATE_MODE != "webhook":
         raise HTTPException(status_code=404, detail="Telegram webhook mode is not enabled.")
-    if tg_app_global is None:
+    if tg_app_global is None or not telegram_service_ready:
         raise HTTPException(status_code=503, detail="Telegram bot is not ready.")
 
     supplied_secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
@@ -626,7 +656,22 @@ async def telegram_webhook(request: Request):
     # Queue the update so long-running handlers (for example website generation)
     # do not hold Telegram's webhook request open until they finish.
     await tg_app_global.update_queue.put(update)
+    print(f"[+] Telegram webhook update accepted: update_id={update.update_id}, queue_size={tg_app_global.update_queue.qsize()}.")
     return {"ok": True}
+
+
+@api_app.get("/health/live", response_class=JSONResponse)
+def health_live():
+    """Liveness probe for the HTTP process."""
+    return {"status": "alive"}
+
+
+@api_app.get("/health/ready", response_class=JSONResponse)
+def health_ready():
+    """Readiness probe for completed Telegram startup."""
+    if TELEGRAM_TOKEN and not telegram_service_ready:
+        raise HTTPException(status_code=503, detail="Telegram service is starting or unavailable.")
+    return {"status": "ready", "telegram": "ready" if telegram_service_ready else "not_configured"}
 
 
 @api_app.get("/", response_class=JSONResponse)
