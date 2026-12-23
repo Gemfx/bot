@@ -20,7 +20,7 @@ from flask import Flask, request
 from twilio.twiml.messaging_response import MessagingResponse
 
 # Telegram Bot SDK
-from telegram import Update, BotCommand
+from telegram import Update, BotCommand, Bot
 from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
 from telegram.request import HTTPXRequest
 
@@ -671,6 +671,19 @@ async def _discord_decide_access(ctx, request_id, decision):
             )
         except Exception as exc:
             print(f"[!] Could not notify Discord user about access decision: {exc}")
+    elif record.get("platform") == "telegram" and TELEGRAM_TOKEN:
+        try:
+            async with Bot(token=TELEGRAM_TOKEN) as telegram_bot:
+                await telegram_bot.send_message(
+                    chat_id=int(record["user_id"]),
+                    text=(
+                        "✅ Your access has been approved. Send /help to explore the bot."
+                        if decision == "approved" else
+                        "Your access request was not approved. Contact the bot owner if you think this is a mistake."
+                    ),
+                )
+        except Exception as exc:
+            print(f"[!] Could not notify Telegram user about access decision: {exc}")
 
 
 @discord_bot.command(name="approve")
