@@ -105,6 +105,43 @@ class GuidedWebsiteDetailsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(details["social_links"], ["https://instagram.com/example"])
 
 
+class GuidedWebsiteInlineFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_title_and_description_choices_advance_to_inline_item_picker(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        message = SimpleNamespace(reply_text=AsyncMock(), text=None)
+        title_query = SimpleNamespace(
+            data="builder:title:0",
+            answer=AsyncMock(),
+            edit_message_text=AsyncMock(),
+        )
+        update = SimpleNamespace(
+            callback_query=title_query,
+            effective_message=message,
+            effective_user=SimpleNamespace(id=12345),
+        )
+        context = SimpleNamespace(user_data={
+            "build_data": {"type": "store"},
+            "title_option_values": ["Sample Store"],
+        })
+        self.assertEqual(await cloud_bot.build_step_title(update, context), cloud_bot.STEP_DESC)
+        self.assertEqual(context.user_data["build_data"]["title"], "Sample Store")
+        self.assertIsInstance(message.reply_text.await_args.kwargs["reply_markup"], cloud_bot.InlineKeyboardMarkup)
+
+        message.reply_text.reset_mock()
+        desc_query = SimpleNamespace(
+            data="builder:desc:0",
+            answer=AsyncMock(),
+            edit_message_text=AsyncMock(),
+        )
+        update.callback_query = desc_query
+        context.user_data["desc_option_values"] = ["A sample store description."]
+        self.assertEqual(await cloud_bot.build_step_desc(update, context), cloud_bot.STEP_ITEMS)
+        self.assertEqual(context.user_data["build_data"]["desc"], "A sample store description.")
+        self.assertIsInstance(message.reply_text.await_args.kwargs["reply_markup"], cloud_bot.InlineKeyboardMarkup)
+
+
 class MiniAppSafetyTests(unittest.TestCase):
     def test_telegram_token_uses_canonical_environment_name(self):
         token = cloud_bot.resolve_telegram_bot_token({
