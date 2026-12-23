@@ -94,33 +94,65 @@ def generate_logo_asset(
         kwargs["previous_interaction_id"] = previous_interaction_id
     try:
         response = client.interactions.create(**kwargs)
-    except Exception as exc:
-        # Keep Telegram's message concise while making the provider rejection
-        # visible in Render logs for diagnosis.
-        provider_message = str(exc).strip() or repr(exc)
-        if api_key:
-            provider_message = provider_message.replace(api_key, "[REDACTED]")
-        provider_message = provider_message[:3000]
-        status_code = (
-            getattr(exc, "status_code", None)
-            or getattr(exc, "status", None)
-            or getattr(exc, "code", None)
+    except Exception as first_exc:
+        # Some Gemini model/API combinations reject optional image response
+        # formatting even though the model supports native image generation.
+        # Retry only a 400-style request validation failure with the minimal,
+        # documented text-to-image request. Do not retry quota/auth/server errors.
+        first_message = str(first_exc).strip() or repr(first_exc)
+        first_status = (
+            getattr(first_exc, "status_code", None)
+            or getattr(first_exc, "status", None)
+            or getattr(first_exc, "code", None)
         )
-        logger.error(
-            "[Gemini logo generation] request rejected: model=%s status=%s "
-            "exception=%s provider_message=%s",
-            model,
-            status_code if status_code is not None else "unknown",
-            type(exc).__name__,
-            provider_message,
+        is_bad_request = (
+            type(first_exc).__name__.lower() in {"badrequesterror", "invalidargument"}
+            or str(first_status) == "400"
+            or "400" in first_message
+            or "invalid_argument" in first_message.lower()
         )
-        message = provider_message.lower()
-        if "api key" in message or "unauthorized" in message or "permission" in message or "403" in message:
-            raise RuntimeError("Gemini rejected the API key or its image-generation permission. Check GEMINI_API_KEY and Gemini API access in Google AI Studio.") from exc
-        if "quota" in message or "429" in message or "rate" in message:
-            raise RuntimeError("Gemini image-generation quota or rate limit was reached. Wait and try again, or check the project's Gemini usage limits.") from exc
-        status_label = f", HTTP {status_code}" if status_code is not None else ""
-        raise RuntimeError(f"Gemini image generation failed ({type(exc).__name__}{status_label}). Check the Render logs for the provider error.") from exc
+        if is_bad_request:
+            fallback_kwargs = {"model": model, "input": prompt}
+            if previous_interaction_id:
+                fallback_kwargs["previous_interaction_id"] = previous_interaction_id
+            try:
+                logger.warning(
+                    "[Gemini logo generation] optional response_format rejected; "
+                    "retrying minimal image request: model=%s",
+                    model,
+                )
+                response = client.interactions.create(**fallback_kwargs)
+            except Exception as fallback_exc:
+                first_exc = fallback_exc
+
+        if "response" not in locals():
+            # Keep credentials out of logs while preserving the provider's
+            # actionable validation detail for diagnosis.
+            provider_message = str(first_exc).strip() or repr(first_exc)
+            if api_key:
+                provider_message = provider_message.replace(api_key, "[REDACTED]")
+            provider_message = provider_message[:3000]
+            status_code = (
+                getattr(first_exc, "status_code", None)
+                or getattr(first_exc, "status", None)
+                or getattr(first_exc, "code", None)
+                or first_status
+            )
+            logger.error(
+                "[Gemini logo generation] request rejected: model=%s status=%s "
+                "exception=%s provider_message=%s",
+                model,
+                status_code if status_code is not None else "unknown",
+                type(first_exc).__name__,
+                provider_message,
+            )
+            message = provider_message.lower()
+            if "api key" in message or "unauthorized" in message or "permission" in message or "403" in message:
+                raise RuntimeError("Gemini rejected the API key or its image-generation permission. Check GEMINI_API_KEY and Gemini API access in Google AI Studio.") from first_exc
+            if "quota" in message or "429" in message or "rate" in message:
+                raise RuntimeError("Gemini image-generation quota or rate limit was reached. Wait and try again, or check the project's Gemini usage limits.") from first_exc
+            status_label = f", HTTP {status_code}" if status_code is not None else ""
+            raise RuntimeError(f"Gemini image generation failed ({type(first_exc).__name__}{status_label}). Check the Render logs for the provider error.") from first_exc
 
     raw, _mime = _image_bytes_from_interaction(response)
     try:
