@@ -2911,6 +2911,8 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 build_data.get("desc", ""),
                 build_data.get("type", "custom"),
                 build_data.get("design_style", "modern"),
+                build_data.get("design_direction", ""),
+                build_data.get("hero_image_brief", ""),
             )
             if generated_image:
                 try:
