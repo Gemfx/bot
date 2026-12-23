@@ -30,7 +30,7 @@ from telegram.request import HTTPXRequest
 
 from telethon import TelegramClient
 from telethon.sessions import StringSession
-from website_image_generation import generate_hero_image_data_uri, generate_logo_data_uri
+from website_image_generation import generate_hero_image_data_uri, generate_logo_data_uri, generate_logo_asset
 import social_media_manager as social_manager
 from website_prompt_builder import parse_website_prompt
 
@@ -307,7 +307,7 @@ async def lifespan(app: FastAPI):
                 STEP_PROMPT: [MessageHandler(filters.Document.ALL, build_step_prompt_document), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt)],
                 STEP_PROMPT_REVIEW: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_review)],
                 STEP_PROMPT_DETAILS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_details)],
-                STEP_ASSETS: [MessageHandler(filters.PHOTO, build_step_asset_photo), MessageHandler(filters.Document.IMAGE, build_step_asset_document), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_assets)],
+                STEP_ASSETS: [CallbackQueryHandler(build_logo_callback, pattern=r"^logo:"), MessageHandler(filters.PHOTO, build_step_asset_photo), MessageHandler(filters.Document.IMAGE, build_step_asset_document), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_assets)],
                 STEP_GUIDED_DETAILS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_guided_details)],
             },
             fallbacks=[CommandHandler(["cancel", "CANCEL"], build_cancel)],
