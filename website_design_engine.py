@@ -322,6 +322,15 @@ def website_quality_audit(html_code: str, data: dict) -> dict:
             break
     if not data.get("images") and not data.get("background_image"):
         warnings.append("No verified image asset was supplied or generated; the design uses a deliberate graphic composition instead of unrelated stock photography.")
+    for page in pages:
+        if page["slug"] not in {"home", "contact", "about"} and not page.get("blocks"):
+            warnings.append(f'Page "{page["name"]}" has no detailed section content yet; provide the missing copy or refine the brief.')
+    if not _safe_contact_links(data.get("contact_details")):
+        warnings.append("No verified public contact destination was supplied; visitors cannot contact the business from this website yet.")
+    missing_content = data.get("content_requirements") if isinstance(data.get("content_requirements"), list) else []
+    if missing_content:
+        warnings.append("The owner still needs to provide: " + "; ".join(_text(item, 90) for item in missing_content[:4] if isinstance(item, str)))
+
     if data.get("forms_requested"):
         warnings.append("A visitor form was requested, but this renderer does not yet have a verified form-submission endpoint. No fake form or success state was added.")
     features = data.get("features") if isinstance(data.get("features"), list) else []
