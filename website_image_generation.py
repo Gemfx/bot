@@ -58,7 +58,7 @@ def generate_logo_asset(
         "genuinely transparent background. Use clean, deliberate vector-like shapes, precise edges, "
         "balanced spacing, strong silhouette, restrained professional craft, and excellent legibility "
         "at small sizes. Do not add borders, shadows, 3D effects, watermarks, sample labels, or extra objects. "
-        "If a wordmark is appropriate, spell the supplied brand name exactly; do not invent other text. "
+        "If a wordmark is appropriate, spell the supplied brand name exactly; include the supplied tagline only when it remains clean and legible; do not invent other text. "
         f"Brand name: {brand_name[:120]}. "
         f"Tagline: {str(tagline)[:180] or 'Not supplied'}. "
         f"Industry: {str(industry)[:120] or 'Not supplied'}. "
@@ -83,7 +83,7 @@ def generate_logo_asset(
             "type": "image",
             "mime_type": "image/png",
             "aspect_ratio": "1:1",
-            "image_size": "1K",
+            "image_size": "2K",
         },
     }
     if previous_interaction_id:
