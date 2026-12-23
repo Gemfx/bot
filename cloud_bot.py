@@ -1795,7 +1795,7 @@ async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif field == 'items':
         values = [part.strip() for part in value.split(',') if part.strip()]
         if not values or len(values) > 200 or any(len(item) > 15000 for item in values):
-            await update.message.reply_text('Provide between 1 and 60 listing names, separated by commas.')
+            await update.message.reply_text('Provide between 1 and 200 listing names, separated by commas.')
             return
         data['items'] = values
     elif field in ('color', 'theme') and re.fullmatch(r'#[0-9a-fA-F]{6}', value):
