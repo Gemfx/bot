@@ -253,7 +253,7 @@ SITE_REQUEST_IDEMPOTENCY = {}
 COINGECKO_COIN_CATALOGUE = []
 COINGECKO_CATALOGUE_FETCHED_AT = 0
 
-STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME, STEP_STYLE, STEP_PROMPT, STEP_PROMPT_REVIEW = range(8)
+STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME, STEP_STYLE, STEP_PROMPT, STEP_PROMPT_REVIEW, STEP_PROMPT_DETAILS = range(9)
 
 DYNAMIC_CONFIG = {
     "polling_interval": 900,
@@ -306,6 +306,7 @@ async def lifespan(app: FastAPI):
                 STEP_STYLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_style)],
                 STEP_PROMPT: [MessageHandler(filters.Document.ALL, build_step_prompt_document), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt)],
                 STEP_PROMPT_REVIEW: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_review)],
+                STEP_PROMPT_DETAILS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_details)],
             },
             fallbacks=[CommandHandler(["cancel", "CANCEL"], build_cancel)],
         )
@@ -1802,6 +1803,17 @@ async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_
         )
         return STEP_PROMPT
     context.user_data["build_data"] = build_data
+    if not context.user_data.get("website_details_intake_done"):
+        context.user_data["website_original_prompt"] = prompt
+        await status.edit_text("I’ve mapped the website structure. Before the final review, I need your real About and Contact details so I don’t make anything up.")
+        await update.effective_message.reply_text(
+            "📝 A few details from you\n\n"
+            "What should the About section say? Share your story, what you do, your mission, experience or background.\n\n"
+            "What public contact details should appear? Share any you want displayed: email, phone/WhatsApp, office address and social links.\n\n"
+            "Reply naturally in one message. Type skip for anything you don’t want included. I won’t invent missing details.",
+            reply_markup=ReplyKeyboardRemove(),
+        )
+        return STEP_PROMPT_DETAILS
     items = build_data.get("items", [])
     if isinstance(items, str):
         item_summary = items or "Not specified"
@@ -1853,6 +1865,26 @@ async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_
         reply_markup=ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=True),
     )
     return STEP_PROMPT_REVIEW
+
+
+async def build_step_prompt_details(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        await update.effective_message.reply_text("The prompt-based Website Builder is available to the bot owner only.")
+        return ConversationHandler.END
+    owner_notes = (update.effective_message.text or "").strip()
+    if not owner_notes:
+        await update.effective_message.reply_text("Please share the details or type skip.")
+        return STEP_PROMPT_DETAILS
+    original_prompt = context.user_data.get("website_original_prompt", "")
+    context.user_data["website_details_intake_done"] = True
+    if owner_notes.casefold() in {"skip", "skip both", "none", "no"}:
+        return await _process_website_prompt(update, context, original_prompt)
+    combined_prompt = (
+        original_prompt
+        + "\\n\\nOWNER-PROVIDED WEBSITE CONTENT (use only these facts; do not invent anything):\\n"
+        + owner_notes
+    )
+    return await _process_website_prompt(update, context, combined_prompt)
 
 
 async def build_step_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE):
