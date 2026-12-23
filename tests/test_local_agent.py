@@ -1,6 +1,6 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import local_agent
 
@@ -108,6 +108,17 @@ class LocalAgentApprovalTests(unittest.IsolatedAsyncioTestCase):
         }
         local_agent.prune_pending_system_commands(now=5)
         self.assertNotIn("expired", local_agent.PENDING_SYSTEM_COMMANDS)
+
+    def test_main_starts_polling_synchronously(self):
+        fake_app = MagicMock()
+        fake_builder = MagicMock()
+        fake_builder.token.return_value = fake_builder
+        fake_builder.build.return_value = fake_app
+        with patch.object(local_agent, "TELEGRAM_TOKEN", "test-token"), patch.object(
+            local_agent, "ApplicationBuilder", return_value=fake_builder
+        ):
+            local_agent.main()
+        fake_app.run_polling.assert_called_once_with()
 
 
 if __name__ == "__main__":
