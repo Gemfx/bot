@@ -1612,10 +1612,10 @@ async def tg_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data.pop('pending_site_edit', None); return
     value = update.message.text.strip(); field = pending.get('field')
     if field == 'title' and value and len(value) <= 100: pass
-    elif field == 'desc' and value and len(value) <= 15000: pass
+    elif field == 'desc' and value and len(value) <= 50000: pass
     elif field == 'items':
         items = [x.strip() for x in value.split(',') if x.strip()]
-        if not items or len(items) > 200 or any(len(item) > 15000 for item in items):
+        if not items or len(items) > 200 or any(len(item) > 50000 for item in items):
             await update.message.reply_text('Please provide between 1 and 200 listing names separated by commas.'); return
     elif field == 'images':
         images = [x.strip() for x in value.splitlines() if x.strip()]
@@ -1756,7 +1756,7 @@ async def tg_edit_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if field not in ('title', 'desc', 'items', 'color', 'headline', 'eyebrow', 'section_title', 'section_subtitle', 'images', 'primary_cta', 'secondary_cta', 'about_title', 'about_text'):
             await query.edit_message_text('Invalid edit option.'); return
         pending['field'] = field
-        prompts = {'title':'Send the new website name (max 100 characters).', 'desc':'Send the new description (max 15,000 characters). (For longer text, send a .txt file.)', 'headline':'Send the new hero headline (max 180 characters).', 'eyebrow':'Send the new small top label (max 100 characters).', 'section_title':'Send the new section heading (max 100 characters).', 'section_subtitle':'Send the new section subtitle (max 240 characters).', 'primary_cta':'Send the text for the main hero button (max 40 characters).', 'secondary_cta':'Send the text for the second hero button (max 40 characters).', 'about_title':'Send the heading for the About section (max 100 characters).', 'about_text':'Send the About section text (max 15,000 characters). (For longer text, send a .txt file.)', 'items':'Send the complete listing names, separated by commas (1–200 items).', 'images':'Send 1 to 3 public HTTPS image links. Put each link on a new line (or separate them with commas). These will replace the current website photos.', 'color':'Send a HEX colour, for example #16A34A.'}
+        prompts = {'title':'Send the new website name (max 100 characters).', 'desc':'Send the new description (max 50,000 characters). (For longer text, send a .txt file.)', 'headline':'Send the new hero headline (max 180 characters).', 'eyebrow':'Send the new small top label (max 100 characters).', 'section_title':'Send the new section heading (max 100 characters).', 'section_subtitle':'Send the new section subtitle (max 240 characters).', 'primary_cta':'Send the text for the main hero button (max 40 characters).', 'secondary_cta':'Send the text for the second hero button (max 40 characters).', 'about_title':'Send the heading for the About section (max 100 characters).', 'about_text':'Send the About section text (max 50,000 characters). (For longer text, send a .txt file.)', 'items':'Send the complete listing names, separated by commas (1–200 items).', 'images':'Send 1 to 3 public HTTPS image links. Put each link on a new line (or separate them with commas). These will replace the current website photos.', 'color':'Send a HEX colour, for example #16A34A.'}
         await query.edit_message_text(prompts[field] + '\n\nSend /cancel to stop.')
 
 async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1800,18 +1800,18 @@ async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
             print(f'[!] Could not load edit data for {site_id}: {exc}')
     if field == 'title' and value and len(value) <= 100:
         data['title'] = value
-    elif field in ('desc', 'description') and value and len(value) <= 15000:
+    elif field in ('desc', 'description') and value and len(value) <= 50000:
         data['desc'] = value
     elif field == 'items':
         values = [part.strip() for part in value.split(',') if part.strip()]
-        if not values or len(values) > 200 or any(len(item) > 15000 for item in values):
+        if not values or len(values) > 200 or any(len(item) > 50000 for item in values):
             await update.message.reply_text('Provide between 1 and 200 listing names, separated by commas.')
             return
         data['items'] = values
     elif field in ('color', 'theme') and re.fullmatch(r'#[0-9a-fA-F]{6}', value):
         data['theme_hex'] = value; data['theme'] = 'custom'
     else:
-        await update.message.reply_text('Invalid update. Use title (max 100 chars), desc (max 15,000 chars), items (comma-separated) or color (#RRGGBB).')
+        await update.message.reply_text('Invalid update. Use title (max 100 chars), desc (max 50,000 chars), items (comma-separated) or color (#RRGGBB).')
         return
     status = await update.message.reply_text('Updating your existing Mini-App...')
     try:
@@ -1920,8 +1920,8 @@ async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE, prompt: str):
     prompt = (prompt or "").strip()
-    if len(prompt) < 20 or len(prompt) > 15000:
-        await update.effective_message.reply_text("Please provide a website prompt between 20 and 15,000 characters. Telegram limits a single message to about 4,096 characters; attach a .txt or .md file for longer prompts.")
+    if len(prompt) < 20 or len(prompt) > 50000:
+        await update.effective_message.reply_text("Please provide a website prompt between 20 and 50,000 characters. Telegram limits a single message to about 4,096 characters; attach a .txt or .md file for longer prompts.")
         return STEP_PROMPT
     status = await update.effective_message.reply_text("🧠 Reading your prompt and preparing the website plan...")
     try:
@@ -2053,8 +2053,8 @@ async def build_step_prompt_document(update: Update, context: ContextTypes.DEFAU
     if not filename.endswith((".txt", ".md")):
         await update.effective_message.reply_text("Please attach your long prompt as a .txt or .md text file.")
         return STEP_PROMPT
-    if document.file_size and document.file_size > 200000:
-        await update.effective_message.reply_text("That file is too large. Please keep it under 200 KB.")
+    if document.file_size and document.file_size > 75000:
+        await update.effective_message.reply_text("That file is too large. Please keep it under 75 KB so the decoded text stays within 50,000 characters.")
         return STEP_PROMPT
     try:
         telegram_file = await document.get_file()
@@ -2087,7 +2087,7 @@ async def build_step_prompt_review(update: Update, context: ContextTypes.DEFAULT
         context.user_data.pop("website_details_intake_done", None)
         context.user_data.pop("website_original_prompt", None)
         await update.message.reply_text(
-            "Paste your revised website prompt (20–15,000 characters), or attach a .txt/.md file:",
+            "Paste your revised website prompt (20–50,000 characters), or attach a .txt/.md file:",
             reply_markup=ReplyKeyboardRemove(),
         )
         return STEP_PROMPT
@@ -2122,7 +2122,7 @@ async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text(
             "📋 Paste your complete website prompt here. It can come from ChatGPT, Claude, Gemini, or anywhere else.\n\n"
             "I’ll turn it into a website plan for you to review before building.\n"
-            "Please keep it between 20 and 15,000 characters. Telegram limits one message to about 4,096 characters, so attach a .txt or .md file for longer prompts. Send /cancel to stop.",
+            "Please keep it between 20 and 50,000 characters. Telegram limits one message to about 4,096 characters, so attach a .txt or .md file for longer prompts. Send /cancel to stop.",
             reply_markup=ReplyKeyboardRemove(),
         )
         return STEP_PROMPT
@@ -2519,8 +2519,8 @@ async def build_step_desc_document(update: Update, context: ContextTypes.DEFAULT
     if not filename.endswith((".txt", ".md")):
         await update.effective_message.reply_text("Please attach a .txt or .md file for a long description.")
         return STEP_DESC
-    if document.file_size and document.file_size > 200000:
-        await update.effective_message.reply_text("That file is too large. Please keep it under 200 KB.")
+    if document.file_size and document.file_size > 75000:
+        await update.effective_message.reply_text("That file is too large. Please keep it under 75 KB so the decoded text stays within 50,000 characters.")
         return STEP_DESC
     try:
         telegram_file = await document.get_file()
