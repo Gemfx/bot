@@ -3032,6 +3032,8 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
             reply_markup=InlineKeyboardMarkup(keyboard),
             parse_mode="Markdown"
         )
+        if image_warnings:
+            await update.message.reply_text("⚠️ Website quality notes:\n" + "\n".join("• " + note for note in image_warnings[:6]))
     except Exception as exc:
         print(f"[!] Mini-App build failed: {type(exc).__name__}")
         if site_id and not project_saved:
