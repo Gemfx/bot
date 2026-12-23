@@ -1997,7 +1997,7 @@ async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_
         f"Purpose: {build_data.get('primary_goal') or build_data['desc']}\n"
         f"Target audience: {build_data.get('audience') or 'Not specified'}\n\n"
         f"{page_lines}\n\n{feature_lines}\n\n"
-        f"{flow_lines}\n\n{content_lines}\n\n{asset_lines}\n\n"
+        f"{flow_lines}\\n\\n{interaction_lines}\\n\\n{setup_lines}\\n\\n{content_lines}\\n\\n{asset_lines}\\n\\n"
         f"Items / offerings: {item_summary}\n"
         f"Design: {build_data['design_style'].title()} — {build_data.get('design_direction') or 'AI-selected direction'}\n"
         f"Theme: {build_data['theme']}\n\n"
