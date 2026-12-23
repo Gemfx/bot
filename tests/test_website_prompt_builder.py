@@ -82,12 +82,51 @@ class WebsitePromptBuilderTests(unittest.TestCase):
 
         self.assertEqual(result["type"], "custom")
         self.assertEqual(result["items"], [])
-        self.assertEqual(result["pages"], [{"name": "Home", "purpose": "", "sections": []}, {"name": "About", "purpose": "", "sections": []}])
+        self.assertEqual(result["pages"], [{"name": "Home", "purpose": "", "sections": [], "content_blocks": []}, {"name": "About", "purpose": "", "sections": [], "content_blocks": []}])
         self.assertEqual(result["features"], [{"name": "Search", "details": "", "kind": "feature"}])
         self.assertEqual(result["assets_needed"], ["Logo"])
         self.assertEqual(result["theme"], "slate")
         self.assertEqual(result["design_style"], "modern")
         self.assertEqual(result["theme_hex"], "")
+
+    @patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False)
+    @patch("website_prompt_builder.genai.Client")
+    def test_page_specific_content_blocks_and_design_system_are_preserved(self, client_cls):
+        client_cls.return_value.models.generate_content.return_value.text = json.dumps({
+            "title": "SMM Connect",
+            "desc": "Social media services for growing brands.",
+            "type": "agency",
+            "pages": [
+                {
+                    "name": "Home",
+                    "purpose": "Introduce the studio",
+                    "content_blocks": [
+                        {
+                            "heading": "Content that earns attention",
+                            "body": "We plan and create content for social channels.",
+                            "layout": "feature_list",
+                            "image_brief": "Editorial photograph of a content production session",
+                            "items": [{"title": "Content strategy", "description": "Channel planning and calendars"}],
+                        }
+                    ],
+                },
+                {"name": "Services", "purpose": "Explore social media services", "content_blocks": [
+                    {"heading": "Our services", "body": "Service descriptions", "layout": "process", "items": []}
+                ]},
+            ],
+            "design_system": {
+                "layout": "editorial",
+                "palette": {"accent": "#176B55", "background": "#F5F1E8", "text": "#202522"},
+                "heading_font": "serif",
+                "body_font": "sans",
+            },
+        })
+        result = website_prompt_builder.parse_website_prompt("Create an original social media agency website with dedicated pages.")
+        self.assertEqual(result["pages"][0]["content_blocks"][0]["layout"], "feature_list")
+        self.assertEqual(result["pages"][0]["content_blocks"][0]["items"][0]["title"], "Content strategy")
+        self.assertEqual(result["design_system"]["layout"], "editorial")
+        self.assertEqual(result["design_system"]["palette"]["accent"], "#176B55")
+        self.assertEqual(result["design_system"]["heading_font"], "serif")
 
     def test_prompt_over_50000_characters_is_rejected_before_calling_ai(self):
         with self.assertRaises(ValueError):

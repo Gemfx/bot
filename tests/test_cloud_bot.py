@@ -309,6 +309,34 @@ class MiniAppSafetyTests(unittest.TestCase):
         self.assertIn('"@type": "BreadcrumbList"', rendered)
         self.assertIn('"position": 2, "name": "Services"', rendered)
 
+    def test_blueprint_renderer_supports_dynamic_page_routes(self):
+        source = cloud_bot.render_designed_website({
+            "title": "SMM Connect",
+            "desc": "Social media management and creative production.",
+            "pages": [
+                {"name": "Home", "purpose": "Introduce the studio."},
+                {"name": "Services", "purpose": "Explore our services."},
+                {"name": "Case Studies", "purpose": "Review selected work."},
+            ],
+        })
+        self.assertEqual(
+            cloud_bot.generated_site_page_slugs(source),
+            {"home", "services", "case-studies", "contact"},
+        )
+        rendered = cloud_bot.render_site_page(
+            source, "app_smm123", "case-studies",
+            "https://example.com/apps/app_smm123/case-studies",
+        )
+        self.assertIn('data-current-page="case-studies"', rendered)
+        self.assertIn('<title>Case Studies | SMM Connect</title>', rendered)
+        self.assertIn('/apps/app_smm123/services', rendered)
+        self.assertNotIn("__SITE_ID__", rendered)
+        sitemap = cloud_bot.build_site_sitemap(
+            "app_smm123", "https://example.com",
+            cloud_bot.generated_site_page_slugs(source),
+        )
+        self.assertIn("/apps/app_smm123/case-studies", sitemap)
+
     def test_home_page_uses_one_canonical_url_and_breadcrumb_target(self):
         html = '<html><head><title>Demo</title><meta name="description" content="A demo site"></head><body><main id="home"></main></body></html>'
         root_url = "https://example.com/apps/demo_123"
