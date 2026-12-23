@@ -1970,6 +1970,26 @@ async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_
     asset_lines = preview_lines("Uploads needed", build_data.get("assets_needed", []), 8)
     content_lines = preview_lines("Content to prepare", build_data.get("content_requirements", []), 8)
     flow_lines = preview_lines("User journeys", build_data.get("user_flows", []), 5)
+    interaction_records = build_data.get("interaction_map", [])
+    interaction_lines = "Interaction plan: To be confirmed during implementation"
+    if interaction_records:
+        interaction_lines = "Interaction plan:\\n" + "\\n".join(
+            f"• {str(item.get('element') or 'Control')[:70]} — "
+            f"{str(item.get('action') or 'Action to define')[:100]} "
+            f"[{str(item.get('status') or 'review')[:30]}]"
+            for item in interaction_records[:8]
+        )
+    setup_records = build_data.get("setup_requirements", [])
+    setup_lines = "External setup: None identified at blueprint stage"
+    if setup_records:
+        setup_lines = "What I need from you / external setup:\\n" + "\\n".join(
+            f"• {str(item.get('needed') or 'Setup detail')[:100]} — "
+            f"{str(item.get('feature') or 'Feature')[:70]}. "
+            f"Why: {str(item.get('reason') or 'Required for implementation')[:110]}. "
+            f"How: {str(item.get('how_to_provide') or 'Details to be confirmed')[:110]}. "
+            f"Can continue: {str(item.get('can_continue_without') or 'To be assessed')[:90]}"
+            for item in setup_records[:6]
+        )
     summary = (
         "🧠 WEBSITE BLUEPRINT — REVIEW BEFORE BUILDING\n\n"
         f"Name: {build_data['title']}\n"
@@ -1977,7 +1997,7 @@ async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_
         f"Purpose: {build_data.get('primary_goal') or build_data['desc']}\n"
         f"Target audience: {build_data.get('audience') or 'Not specified'}\n\n"
         f"{page_lines}\n\n{feature_lines}\n\n"
-        f"{flow_lines}\n\n{content_lines}\n\n{asset_lines}\n\n"
+        f"{flow_lines}\\n\\n{interaction_lines}\\n\\n{setup_lines}\\n\\n{content_lines}\\n\\n{asset_lines}\\n\\n"
         f"Items / offerings: {item_summary}\n"
         f"Design: {build_data['design_style'].title()} — {build_data.get('design_direction') or 'AI-selected direction'}\n"
         f"Theme: {build_data['theme']}\n\n"
