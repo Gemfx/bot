@@ -700,6 +700,12 @@ async def discord_reject_access(ctx, request_id: str):
 async def on_ready():
     print(f"[+] Discord Bot connected as {discord_bot.user}")
 
+
+@discord_bot.command(name="start")
+async def discord_start(ctx):
+    await ctx.send("Welcome! Use !help to see the available bot features.")
+
+
 @discord_bot.command(name="help")
 async def discord_help(ctx):
     embed = discord.Embed(
