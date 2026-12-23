@@ -163,7 +163,7 @@ class MiniAppSafetyTests(unittest.TestCase):
         })
         self.assertIn('class="brand-logo"', html)
         self.assertIn('src="data:image/webp;base64,QUJD"', html)
-        self.assertIn('--site-background-image:url("data:image/jpeg;base64,REVG")', html)
+        self.assertIn("--site-background-image:url('data:image/jpeg;base64,REVG')", html)
         self.assertIn('body[data-design-style="luxury"] h1', html)
         self.assertIn('.about-inner,footer', html)
 
