@@ -1683,17 +1683,78 @@ filterListings();
 </script></body></html>""".replace("__APP_CONFIG__", config)
 
 
+COINGECKO_CATALOGUE_TTL = 6 * 60 * 60
+
+def get_coingecko_coin_catalogue():
+    """Return the full CoinGecko coin list, cached to avoid downloading it per request."""
+    global COINGECKO_COIN_CATALOGUE, COINGECKO_CATALOGUE_FETCHED_AT
+    now = time.time()
+    if COINGECKO_COIN_CATALOGUE and now - COINGECKO_CATALOGUE_FETCHED_AT < COINGECKO_CATALOGUE_TTL:
+        return COINGECKO_COIN_CATALOGUE
+    response = requests.get(
+        "https://api.coingecko.com/api/v3/coins/list",
+        params={"include_platform": "false"},
+        timeout=20,
+    )
+    response.raise_for_status()
+    catalogue = response.json()
+    if not isinstance(catalogue, list):
+        raise ValueError("CoinGecko returned an invalid coin catalogue.")
+    COINGECKO_COIN_CATALOGUE = catalogue
+    COINGECKO_CATALOGUE_FETCHED_AT = now
+    return catalogue
+
+
+def resolve_crypto_coin(query: str):
+    """Resolve a ticker, coin name, or CoinGecko ID against the full catalogue."""
+    term = (query or "").strip().casefold()
+    if not term:
+        return {"status": "missing"}
+    coins = get_coingecko_coin_catalogue()
+    exact_id = [coin for coin in coins if str(coin.get("id", "")).casefold() == term]
+    exact_name = [coin for coin in coins if str(coin.get("name", "")).casefold() == term]
+    exact_symbol = [coin for coin in coins if str(coin.get("symbol", "")).casefold() == term]
+    matches = exact_id or exact_name or exact_symbol
+    if not matches:
+        partial = [
+            coin for coin in coins
+            if term in str(coin.get("name", "")).casefold()
+            or term in str(coin.get("symbol", "")).casefold()
+        ]
+        matches = partial[:8]
+    # A ticker can be shared by unrelated assets. Never silently pick an arbitrary match.
+    unique = {coin.get("id"): coin for coin in matches if coin.get("id")}
+    matches = list(unique.values())
+    if not matches:
+        return {"status": "not_found"}
+    if len(matches) > 1:
+        return {"status": "ambiguous", "matches": matches[:8]}
+    return {"status": "ok", "coin": matches[0]}
+
+
+def fetch_crypto_price_by_id(coin_id: str) -> float | None:
+    response = requests.get(
+        "https://api.coingecko.com/api/v3/simple/price",
+        params={"ids": coin_id, "vs_currencies": "usd"},
+        timeout=10,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    price = payload.get(coin_id, {}).get("usd") if isinstance(payload, dict) else None
+    return float(price) if price is not None else None
+
+
 def fetch_pair_price(symbol: str, asset_type: str = "crypto") -> float | None:
-    symbol_clean = symbol.lower().strip()
+    """Backward-compatible price lookup; crypto inputs may be tickers, names, or IDs."""
     try:
         if asset_type == "crypto":
-            symbol_clean = TICKER_MAP.get(symbol_clean, symbol_clean)
-            url = f"https://api.coingecko.com/api/v3/simple/price?ids={symbol_clean}&vs_currencies=usd"
-            res = requests.get(url, timeout=5).json()
-            if symbol_clean in res:
-                return float(res[symbol_clean]["usd"])
+            resolved = resolve_crypto_coin(symbol)
+            if resolved.get("status") != "ok":
+                return None
+            return fetch_crypto_price_by_id(resolved["coin"]["id"])
+        symbol_clean = symbol.lower().strip()
     except Exception as e:
-        print(f"[!] Price fetch error: {e}")
+        print(f"[!] Price fetch error: {type(e).__name__}: {e}")
     return None
 
 async def auto_claimer_loop(telethon_client, account_label="Account-1"):
@@ -3634,12 +3695,42 @@ async def tg_social_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def tg_crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not allow_command_request("telegram", update.effective_user.id if update.effective_user else None, "crypto"):
         return await update.effective_message.reply_text("Please slow down and try again in a minute.")
-    symbol = context.args[0] if context.args else "bitcoin"
-    price = fetch_pair_price(symbol, "crypto")
-    if price:
-        await update.message.reply_text(f"💵 **{symbol.upper()}:** ${price:,.4f}", parse_mode="Markdown")
-    else:
-        await update.message.reply_text("❌ Ticker not found.")
+    query = " ".join(context.args or []).strip()
+    if not query:
+        return await update.effective_message.reply_text(
+            "💹 Send a cryptocurrency name, ticker or CoinGecko ID.\\n"
+            "Examples: /crypto btc, /crypto ethereum, /crypto shib"
+        )
+    status = await update.effective_message.reply_text("🔎 Searching the cryptocurrency catalogue…")
+    try:
+        resolved = await asyncio.to_thread(resolve_crypto_coin, query)
+        if resolved["status"] == "ambiguous":
+            choices = resolved["matches"]
+            lines = ["I found more than one matching coin. Please use its full name or CoinGecko ID:"]
+            lines.extend(
+                f"• {coin.get('name', 'Unknown')} ({str(coin.get('symbol', '')).upper()}) — {coin.get('id')}"
+                for coin in choices
+            )
+            return await status.edit_text("\\n".join(lines))
+        if resolved["status"] == "not_found":
+            return await status.edit_text(
+                f"❌ I couldn't find a cryptocurrency matching “{query}” in the provider's catalogue."
+            )
+        coin = resolved["coin"]
+        price = await asyncio.to_thread(fetch_crypto_price_by_id, coin["id"])
+        if price is None:
+            return await status.edit_text(
+                f"⚠️ {coin.get('name', query)} was found, but its USD price is currently unavailable."
+            )
+        await status.edit_text(
+            f"💵 {coin.get('name', query)} ({str(coin.get('symbol', '')).upper()}): ${price:,.10f}".rstrip("0").rstrip(".")
+        )
+    except requests.RequestException as exc:
+        print(f"[!] Crypto provider request failed: {type(exc).__name__}: {exc}")
+        await status.edit_text("⚠️ The crypto price service is temporarily unavailable. Please try again shortly.")
+    except Exception as exc:
+        print(f"[!] Crypto lookup failed: {type(exc).__name__}: {exc}")
+        await status.edit_text("⚠️ I couldn't complete that crypto lookup. Please try again shortly.")
 
 if __name__ == "__main__":
     port = int(os.getenv("PORT", 10000))
