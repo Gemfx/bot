@@ -166,19 +166,32 @@ async def access_decision_callback(update: Update, context: ContextTypes.DEFAULT
         return
     parts = (query.data or "").split(":")
     if len(parts) != 3 or parts[1] not in ("approve", "reject"):
-        await query.answer("Invalid request.")
+        await query.answer("Invalid request.", show_alert=True)
         return
+
     decision = "approved" if parts[1] == "approve" else "rejected"
+    # Acknowledge immediately so Telegram does not leave the button spinning
+    # while Supabase performs its read/update/write operations.
+    await query.answer("Processing approval..." if decision == "approved" else "Processing rejection...")
+
     try:
-        record = await asyncio.to_thread(access_control.decide_access, parts[2], decision, query.from_user.id)
+        record = await asyncio.to_thread(
+            access_control.decide_access, parts[2], decision, query.from_user.id
+        )
     except Exception as exc:
-        print(f"[!] Access decision could not be saved: {exc}")
-        await query.answer("Access store unavailable.", show_alert=True)
+        print(f"[!] Access decision could not be saved: {type(exc).__name__}: {exc}")
+        try:
+            await query.edit_message_text(
+                "⚠️ Could not save this access decision. Please check the Render logs and try again."
+            )
+        except Exception as edit_exc:
+            print(f"[!] Could not update access decision message: {type(edit_exc).__name__}: {edit_exc}")
         return
+
     if not record:
-        await query.answer("Request not found or already handled.", show_alert=True)
+        await query.edit_message_text("⚠️ This access request was not found or has already been handled.")
         return
-    await query.answer(f"User {decision}.")
+
     await query.edit_message_text(
         f"Access {decision}: {record.get('display_name') or 'User'} "
         f"({record.get('platform')} ID {record.get('user_id')})."
@@ -192,7 +205,7 @@ async def access_decision_callback(update: Update, context: ContextTypes.DEFAULT
                       "Your access request was not approved. Contact the bot owner if you think this is a mistake.")
             )
         except Exception as exc:
-            print(f"[!] Could not notify Telegram user about access decision: {exc}")
+            print(f"[!] Could not notify Telegram user about access decision: {type(exc).__name__}: {exc}")
     elif record.get("platform") == "discord" and discord_bot_global:
         try:
             target = await discord_bot_global.fetch_user(int(record["user_id"]))
@@ -202,7 +215,7 @@ async def access_decision_callback(update: Update, context: ContextTypes.DEFAULT
                 "Your access request was not approved. Contact the bot owner if you think this is a mistake."
             )
         except Exception as exc:
-            print(f"[!] Could not notify Discord user about access decision: {exc}")
+            print(f"[!] Could not notify Discord user about access decision: {type(exc).__name__}: {exc}")
 
 try:
     TELEGRAM_API_ID = int(os.getenv("TELEGRAM_API_ID", "0").strip() or "0")
