@@ -3221,11 +3221,62 @@ async def build_logo_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
 async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
     choice = (update.effective_message.text or "").strip()
     build_data = context.user_data.setdefault("build_data", {})
+    stage = context.user_data.get("logo_stage")
+    if stage == "brief":
+        fields = {}
+        for line in choice.splitlines():
+            label, sep, value = line.partition(":")
+            if sep:
+                fields[label.strip().casefold()] = value.strip()
+        brand = fields.get("brand name") or fields.get("brand") or build_data.get("title", "")
+        if not brand:
+            await update.effective_message.reply_text("Brand name is required. Please enter it in the Brand name field.")
+            return STEP_ASSETS
+        context.user_data["logo_brief"] = {
+            "brand_name": brand[:120],
+            "tagline": fields.get("tagline", "")[:180],
+            "industry": fields.get("industry", build_data.get("type", "Business"))[:120],
+            "description": fields.get("brand description", fields.get("description", build_data.get("desc", "")))[:900],
+        }
+        styles = ["minimalist", "luxury", "modern", "abstract", "emblem", "wordmark", "lettermark", "mascot", "geometric", "vintage", "corporate", "creative"]
+        rows = [[InlineKeyboardButton(s.title(), callback_data="logo:style:" + s) for s in styles[i:i + 3]] for i in range(0, len(styles), 3)]
+        context.user_data["logo_stage"] = "style"
+        await update.effective_message.reply_text("Choose the logo style:", reply_markup=InlineKeyboardMarkup(rows))
+        return STEP_ASSETS
+    if stage == "colours":
+        context.user_data.setdefault("logo_brief", {})["colours"] = choice[:180]
+        context.user_data["logo_stage"] = "symbol"
+        await update.effective_message.reply_text("Describe the symbol or icon you prefer, or type 'Use your judgement'.")
+        return STEP_ASSETS
+    if stage == "symbol":
+        context.user_data.setdefault("logo_brief", {})["symbol_preferences"] = choice[:300]
+        context.user_data["logo_stage"] = "instructions"
+        await update.effective_message.reply_text("Add any extra design instructions about typography, mood, layout or what to avoid. Type 'None' if there are none.")
+        return STEP_ASSETS
+    if stage == "instructions":
+        context.user_data.setdefault("logo_brief", {})["instructions"] = "" if choice.casefold() in {"none", "skip", "no"} else choice[:700]
+        context.user_data.pop("logo_stage", None)
+        return await _generate_logo_preview(update, context)
+    if stage == "revision":
+        context.user_data.pop("logo_stage", None)
+        return await _generate_logo_preview(update, context, revision=choice, continue_previous=True)
     if choice == "✨ Generate AI logo":
-        build_data["generate_logo"] = True
-        await update.effective_message.reply_text("✨ AI logo generation selected. I'll create a logo concept using your website name and type.")
-        return await _finish_builder_assets(update, context)
+        if not os.getenv("GEMINI_API_KEY", "").strip():
+            await update.effective_message.reply_text("AI logo generation needs a Gemini API key. Add GEMINI_API_KEY to Render's environment variables and redeploy.")
+            return STEP_ASSETS
+        context.user_data["logo_stage"] = "brief"
+        context.user_data["logo_candidates"] = []
+        context.user_data["logo_brief"] = {}
+        await update.effective_message.reply_text(
+            "✨ AI LOGO STUDIO\\n\\nFill in the brand details below. Tagline is optional.\\n\\n"
+            "Brand name: " + str(build_data.get("title", "")) + "\\n"
+            "Tagline: \\nIndustry: " + str(build_data.get("type", "")) + "\\n"
+            "Brand description: " + str(build_data.get("desc", "")) + "\\n\\n"
+            "You can edit any of these before sending."
+        )
+        return STEP_ASSETS
     if choice == "Skip logo":
+        context.user_data.pop("logo_stage", None)
         return await _finish_builder_assets(update, context)
     if choice == "Skip background":
         context.user_data["awaiting_asset_kind"] = "done"
