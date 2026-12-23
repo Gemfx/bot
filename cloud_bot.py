@@ -2123,7 +2123,7 @@ async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
         app_type = next((kind for kind, words in mapping if any(word in text for word in words)), None)
         if "custom" in text:
             context.user_data["awaiting_custom_type"] = True
-            await update.message.reply_text("Describe your website idea (for example: travel platform, online community, job board, NGO, marketplace):", reply_markup=ReplyKeyboardRemove())
+            await update.effective_message.reply_text("Describe your website idea (for example: travel platform, online community, job board, NGO, marketplace):", reply_markup=ReplyKeyboardRemove())
             return STEP_TYPE
         if not app_type:
             app_type = "custom"
