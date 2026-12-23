@@ -27,6 +27,10 @@ def _clean_string_list(value, maximum_items=30, maximum_length=180):
         return []
     result = []
     for item in value[:maximum_items]:
+        # Blueprint lists are owner-facing copy, not arbitrary scalar values.
+        # Ignore numbers/booleans rather than turning malformed model output into content.
+        if not isinstance(item, str):
+            continue
         cleaned = _clean_text(item, maximum_length)
         if cleaned and cleaned not in result:
             result.append(cleaned)
