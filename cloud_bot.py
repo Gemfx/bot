@@ -502,6 +502,11 @@ async def generated_site_section_image(site_id: str, asset_name: str):
 SITE_PAGE_SLUGS = frozenset({"home", "services", "about", "contact"})
 
 
+def generated_site_page_slugs(html_code: str):
+    manifest = extract_site_route_manifest(html_code)
+    return {page["slug"] for page in manifest} if manifest else set(SITE_PAGE_SLUGS)
+
+
 def render_site_page(html_code: str, site_id: str, page_slug: str, canonical_url: str = "") -> str:
     """Render a page-specific view and page-level search metadata."""
     blueprint_page = render_blueprint_site_page(html_code, site_id, page_slug, canonical_url)
@@ -712,8 +717,7 @@ async def serve_generated_app(site_id: str, request: Request = None):
 @api_app.get("/apps/{site_id}/{page_slug}", response_class=HTMLResponse)
 async def serve_generated_app_page(site_id: str, page_slug: str, request: Request = None):
     html_code = await get_generated_site_html(site_id)
-    dynamic_pages = extract_site_route_manifest(html_code)
-    allowed_pages = {p["slug"] for p in dynamic_pages} if dynamic_pages else set(SITE_PAGE_SLUGS)
+    allowed_pages = generated_site_page_slugs(html_code)
     if page_slug not in allowed_pages:
         raise HTTPException(status_code=404, detail="Website page not found.")
     public_base_url = get_public_site_base_url()
