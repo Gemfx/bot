@@ -928,6 +928,15 @@ def render_interactive_webapp(data: dict) -> str:
     accent = str(data.get("theme_hex") or palette["hex"])
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", accent):
         accent = palette["hex"]
+    extra_colours = data.get("theme_colours", [])
+    if not isinstance(extra_colours, list):
+        extra_colours = []
+    extra_colours = [
+        colour for colour in extra_colours
+        if isinstance(colour, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", colour)
+    ][:2]
+    accent_secondary = extra_colours[0] if extra_colours else accent
+    accent_tertiary = extra_colours[1] if len(extra_colours) > 1 else accent
 
     labels = {
         "store": ("CURATED COLLECTION", "Find something you'll love.", "Shop the collection", "Explore pieces selected with care."),
@@ -1122,7 +1131,7 @@ def render_interactive_webapp(data: dict) -> str:
 <meta name="theme-color" content="{accent}"><meta name="description" content="{seo_description}"><meta property="og:type" content="website"><meta property="og:title" content="{safe_title}"><meta property="og:description" content="{seo_description}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{safe_title}"><meta name="twitter:description" content="{seo_description}"><title>{safe_title}</title><script type="application/ld+json">{seo_schema}</script>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-:root{{--accent:{accent};--ink:#17201d;--muted:#69736e;--paper:#f6f7f4;--surface:#fff;--line:#e6eae6}}
+:root{{--accent:{accent};--accent-secondary:{accent_secondary};--accent-tertiary:{accent_tertiary};--ink:#17201d;--muted:#69736e;--paper:#f6f7f4;--surface:#fff;--line:#e6eae6}}
 *{{box-sizing:border-box}}html{{scroll-behavior:smooth}}body{{margin:0;background-color:var(--paper);background-image:linear-gradient(180deg,color-mix(in srgb,var(--paper) 84%,transparent),color-mix(in srgb,var(--paper) 94%,transparent)),var(--site-background-image);background-size:cover;background-position:center;background-attachment:fixed;color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}}
 button,a{{font:inherit}}a{{color:inherit;text-decoration:none}}button{{cursor:pointer}}
 .announcement{{background:#17201d;color:#fff;text-align:center;padding:10px 16px;font-size:11px;letter-spacing:1.6px;text-transform:uppercase}}
@@ -1136,7 +1145,7 @@ header{{background:#ffffffed;border-bottom:1px solid var(--line);position:sticky
 h1{{font-size:clamp(42px,6.4vw,76px);line-height:1.02;letter-spacing:-3px;margin:17px 0 20px;max-width:700px}}
 .hero-copy{{color:var(--muted);font-size:16px;line-height:1.85;max-width:510px}}
 .hero-actions{{display:flex;gap:12px;flex-wrap:wrap;margin-top:28px}}.secondary{{display:inline-flex;align-items:center;justify-content:center;border:1px solid #dce2dc;padding:12px 18px;border-radius:999px;font-size:12px;font-weight:800;background:white}}
-.hero-art{{min-height:360px;border-radius:28px;position:relative;overflow:hidden;background:radial-gradient(circle at 72% 25%,#fff 0,transparent 30%),linear-gradient(140deg,color-mix(in srgb,var(--accent) 18%,#fff),#dfe7e0 54%,#cbd6cd);box-shadow:0 24px 60px #17201d12}}
+.hero-art{{min-height:360px;border-radius:28px;position:relative;overflow:hidden;background:radial-gradient(circle at 72% 25%,#fff 0,transparent 30%),linear-gradient(125deg,color-mix(in srgb,var(--accent) 20%,#fff),color-mix(in srgb,var(--accent-secondary) 18%,#fff) 52%,color-mix(in srgb,var(--accent-tertiary) 12%,#fff));box-shadow:0 24px 60px #17201d12}}
 .hero-photo{{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.88;z-index:0}}
 .hero-art:has(.hero-photo:not([src])){{background:linear-gradient(140deg,color-mix(in srgb,var(--accent) 24%,#fff),#dfe7e0 54%,#cbd6cd)}}
 .hero-art-label{{text-shadow:0 1px 16px #ffffffaa;background:#ffffffa8;padding:12px 16px;border-radius:14px;backdrop-filter:blur(8px)}}
@@ -2810,13 +2819,15 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         chosen = (update.effective_message.text or "").strip()
         if context.user_data.get("awaiting_custom_colour_name"):
-            colour_hex = resolve_colour_name(chosen)
-            if not colour_hex:
+            colour_names = [part.strip() for part in chosen.split(",") if part.strip()]
+            colour_hexes = [resolve_colour_name(name) for name in colour_names]
+            if not colour_names or len(colour_names) > 3 or any(not colour for colour in colour_hexes):
                 await update.effective_message.reply_text(
-                    "I couldn't identify that colour name. Try a common colour or a shade such as wine red, royal blue, sage green, champagne gold or dusty pink. You don't need to enter a HEX code."
+                    "I couldn't identify all those colours. Enter up to 3 recognised colour names separated by commas, for example: navy blue, electric purple, white."
                 )
                 return STEP_THEME
-            build_data["theme_hex"] = colour_hex
+            build_data["theme_hex"] = colour_hexes[0]
+            build_data["theme_colours"] = colour_hexes[1:]
             build_data["theme"] = "custom"
             context.user_data["awaiting_custom_colour_name"] = False
         else:
