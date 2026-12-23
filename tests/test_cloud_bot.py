@@ -80,6 +80,31 @@ class TelegramOwnerCommandAccessTests(unittest.IsolatedAsyncioTestCase):
         load_projects.assert_not_called()
 
 
+class GuidedWebsiteDetailsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_guided_about_and_contact_details_are_saved_without_invention(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        message = SimpleNamespace(
+            text="About: We design thoughtful spaces.\\nEmail: hello@example.com\\nPhone/WhatsApp: +234 801 234 5678\\nAddress: 12 Example Road\\nSocial links: https://instagram.com/example",
+            reply_text=AsyncMock(),
+        )
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=12345),
+            effective_message=message,
+        )
+        context = SimpleNamespace(user_data={"build_data": {"title": "Example Studio"}})
+        with patch.object(cloud_bot, "is_telegram_owner", return_value=True):
+            result = await cloud_bot.build_step_guided_details(update, context)
+        self.assertEqual(result, cloud_bot.STEP_ASSETS)
+        self.assertEqual(context.user_data["build_data"]["about_text"], "We design thoughtful spaces.")
+        details = context.user_data["build_data"]["contact_details"]
+        self.assertEqual(details["email"], "hello@example.com")
+        self.assertEqual(details["whatsapp"], "+234 801 234 5678")
+        self.assertEqual(details["address"], "12 Example Road")
+        self.assertEqual(details["social_links"], ["https://instagram.com/example"])
+
+
 class MiniAppSafetyTests(unittest.TestCase):
     def test_telegram_token_uses_canonical_environment_name(self):
         token = cloud_bot.resolve_telegram_bot_token({
