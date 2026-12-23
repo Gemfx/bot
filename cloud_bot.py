@@ -2369,7 +2369,7 @@ async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         context.user_data["build_data"]["items"] = ", ".join(selected) if app_type == "store" else selected
         await query.answer("Your selections are saved.")
         await query.edit_message_text("✅ Selection complete: " + ", ".join(selected[:12]))
-        await query.message.reply_text("🎨 Step 5: Choose a colour or enter your own HEX colour.", reply_markup=theme_keyboard())
+        await query.message.reply_text("🎨 Step 5: Choose a colour or type the name of your own colour.", reply_markup=theme_keyboard())
         return STEP_THEME
 
     if action.startswith("bi:toggle:") or action.startswith("bi:"):
@@ -2399,6 +2399,33 @@ async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     return STEP_ITEMS
 
 
+def resolve_colour_name(value: str) -> str | None:
+    """Convert a plain-language colour name into a safe CSS hex value."""
+    name = re.sub(r"\\s+", " ", str(value or "").strip().lower())
+    aliases = {
+        "wine": "#722F37", "wine red": "#722F37", "burgundy": "#800020",
+        "maroon": "#800000", "royal blue": "#4169E1", "navy blue": "#000080",
+        "midnight blue": "#191970", "sky blue": "#87CEEB", "baby blue": "#89CFF0",
+        "forest green": "#228B22", "emerald green": "#50C878", "sage green": "#9CAF88",
+        "olive green": "#808000", "mint green": "#98FF98", "champagne gold": "#F7E7CE",
+        "rose gold": "#B76E79", "mustard yellow": "#D4A017", "dusty pink": "#DCAE96",
+        "hot pink": "#FF69B4", "blush pink": "#DE5D83", "charcoal": "#36454F",
+        "off white": "#F8F8F0", "cream": "#FFFDD0", "ivory": "#FFFFF0",
+        "lilac": "#C8A2C8", "lavender": "#E6E6FA", "turquoise": "#40E0D0",
+        "coral": "#FF7F50", "terracotta": "#E2725B",
+    }
+    if name in aliases:
+        return aliases[name]
+    try:
+        from PIL import ImageColor
+        rgb = ImageColor.getrgb(name)
+        if len(rgb) >= 3:
+            return "#{:02X}{:02X}{:02X}".format(*rgb[:3])
+    except (ImportError, ValueError, TypeError):
+        pass
+    return None
+
+
 def theme_keyboard():
     names = list(THEME_PALETTES)
     keyboard = []
@@ -2407,7 +2434,7 @@ def theme_keyboard():
             InlineKeyboardButton(f"🎨 {THEME_PALETTES[name]['label']}", callback_data=f"builder:theme:{name}")
             for name in names[index:index + 2]
         ])
-    keyboard.append([InlineKeyboardButton("🌈 Custom HEX colour", callback_data="builder:theme:custom")])
+    keyboard.append([InlineKeyboardButton("✍️ Type my own colour", callback_data="builder:theme:custom")])
     return InlineKeyboardMarkup(keyboard)
 
 async def build_step_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2599,7 +2626,7 @@ async def crypto_coin_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     elif action == "cc:done":
         context.user_data["build_data"]["items"] = [catalogue[i] for i in sorted(selected)]
         await query.edit_message_text(f"✅ Selected {len(selected):,} supported crypto assets.")
-        await query.message.reply_text("🎨 Choose a colour or enter your own HEX colour:", reply_markup=theme_keyboard())
+        await query.message.reply_text("🎨 Choose a colour or type the name of your own colour:", reply_markup=theme_keyboard())
         context.user_data.pop("coin_catalogue", None)
         context.user_data.pop("coin_selected", None)
         context.user_data.pop("coin_page", None)
@@ -2671,7 +2698,7 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
             reply_markup=ReplyKeyboardRemove()
         )
         await update.message.reply_text(
-            "🎨 Step 5: Choose a colour or enter your own HEX colour.",
+            "🎨 Step 5: Choose a colour or type your own colour name.",
             reply_markup=theme_keyboard()
         )
         return STEP_THEME
@@ -2731,8 +2758,10 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
         action = (update.callback_query.data or "").rsplit(":", 1)[-1]
         await update.callback_query.edit_message_text("Colour selection")
         if action == "custom":
-            context.user_data["awaiting_custom_hex"] = True
-            await update.effective_message.reply_text("Enter a HEX colour such as #FF6B6B or #123ABC:")
+            context.user_data["awaiting_custom_colour_name"] = True
+            await update.effective_message.reply_text(
+                "Type the colour you want in ordinary words. For example: wine red, navy blue, champagne gold, dusty pink or forest green. No HEX code needed."
+            )
             return STEP_THEME
         if action not in THEME_PALETTES:
             await update.effective_message.reply_text("Please choose one of the available colour options.")
@@ -2741,17 +2770,20 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
         build_data.pop("theme_hex", None)
     else:
         chosen = (update.effective_message.text or "").strip()
-        if context.user_data.get("awaiting_custom_hex"):
-            if not re.fullmatch(r"#[0-9a-fA-F]{6}", chosen):
-                await update.effective_message.reply_text("That HEX colour is invalid. Enter six digits after #, for example #FF6B6B.")
+        if context.user_data.get("awaiting_custom_colour_name"):
+            colour_hex = resolve_colour_name(chosen)
+            if not colour_hex:
+                await update.effective_message.reply_text(
+                    "I couldn't identify that colour name. Try a common colour or a shade such as wine red, royal blue, sage green, champagne gold or dusty pink. You don't need to enter a HEX code."
+                )
                 return STEP_THEME
-            build_data["theme_hex"] = chosen
+            build_data["theme_hex"] = colour_hex
             build_data["theme"] = "custom"
-            context.user_data["awaiting_custom_hex"] = False
+            context.user_data["awaiting_custom_colour_name"] = False
         else:
             theme = next((key for key, value in THEME_PALETTES.items() if value["label"].lower() in chosen.lower()), None)
             if not theme:
-                await update.effective_message.reply_text("Please choose one of the displayed colours or enter your own HEX colour.")
+                await update.effective_message.reply_text("Please choose one of the displayed colours or select 'Type my own colour' and enter a colour name.")
                 return STEP_THEME
             build_data["theme"] = theme
             build_data.pop("theme_hex", None)
