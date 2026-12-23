@@ -1,7 +1,11 @@
 """Gemini-backed image generation for website assets and brand logos."""
 import base64
 import io
+import logging
 import os
+
+
+logger = logging.getLogger(__name__)
 
 
 def _image_bytes_from_interaction(response):
@@ -91,12 +95,32 @@ def generate_logo_asset(
     try:
         response = client.interactions.create(**kwargs)
     except Exception as exc:
-        message = str(exc).lower()
+        # Keep Telegram's message concise while making the provider rejection
+        # visible in Render logs for diagnosis.
+        provider_message = str(exc).strip() or repr(exc)
+        if api_key:
+            provider_message = provider_message.replace(api_key, "[REDACTED]")
+        provider_message = provider_message[:3000]
+        status_code = (
+            getattr(exc, "status_code", None)
+            or getattr(exc, "status", None)
+            or getattr(exc, "code", None)
+        )
+        logger.error(
+            "[Gemini logo generation] request rejected: model=%s status=%s "
+            "exception=%s provider_message=%s",
+            model,
+            status_code if status_code is not None else "unknown",
+            type(exc).__name__,
+            provider_message,
+        )
+        message = provider_message.lower()
         if "api key" in message or "unauthorized" in message or "permission" in message or "403" in message:
             raise RuntimeError("Gemini rejected the API key or its image-generation permission. Check GEMINI_API_KEY and Gemini API access in Google AI Studio.") from exc
         if "quota" in message or "429" in message or "rate" in message:
             raise RuntimeError("Gemini image-generation quota or rate limit was reached. Wait and try again, or check the project's Gemini usage limits.") from exc
-        raise RuntimeError(f"Gemini image generation failed ({type(exc).__name__}). Check the Render logs for the provider error.") from exc
+        status_label = f", HTTP {status_code}" if status_code is not None else ""
+        raise RuntimeError(f"Gemini image generation failed ({type(exc).__name__}{status_label}). Check the Render logs for the provider error.") from exc
 
     raw, _mime = _image_bytes_from_interaction(response)
     try:
