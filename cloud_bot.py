@@ -1809,15 +1809,38 @@ async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_
         item_summary = ", ".join(items[:12]) if items else "Not specified"
     if len(item_summary) > 500:
         item_summary = item_summary[:497] + "..."
+    def preview_lines(label, values, limit=8):
+        if not values:
+            return f"{label}: To be provided / decided during refinement"
+        if isinstance(values[0], dict):
+            rendered = []
+            for entry in values[:limit]:
+                name = str(entry.get("name", "Untitled"))[:70]
+                purpose = str(entry.get("purpose") or entry.get("details") or "").strip()[:110]
+                rendered.append(f"• {name}" + (f" — {purpose}" if purpose else ""))
+        else:
+            rendered = [f"• {str(value)[:150]}" for value in values[:limit]]
+        suffix = f"\\n• +{len(values) - limit} more" if len(values) > limit else ""
+        return label + ":\\n" + "\\n".join(rendered) + suffix
+
+    page_lines = preview_lines("Pages", build_data.get("pages", []), 10)
+    feature_lines = preview_lines("Features", build_data.get("features", []), 12)
+    asset_lines = preview_lines("Uploads needed", build_data.get("assets_needed", []), 8)
+    content_lines = preview_lines("Content to prepare", build_data.get("content_requirements", []), 8)
+    flow_lines = preview_lines("User journeys", build_data.get("user_flows", []), 5)
     summary = (
-        "🔎 Review your website plan\n\n"
-        f"Name: {build_data['title']}\n"
-        f"Type: {build_data['type'].replace('_', ' ').title()}\n"
-        f"Description: {build_data['desc']}\n"
-        f"Sections / offerings: {item_summary}\n"
-        f"Theme: {build_data['theme']}\n"
-        f"Design: {build_data['design_style'].title()}\n\n"
-        "Check this plan before the website is generated."
+        "🧠 WEBSITE BLUEPRINT — REVIEW BEFORE BUILDING\\n\\n"
+        f"Name: {build_data['title']}\\n"
+        f"Website type: {build_data.get('custom_type') if build_data['type'] == 'custom' else build_data['type'].replace('_', ' ').title()}\\n"
+        f"Purpose: {build_data.get('primary_goal') or build_data['desc']}\\n"
+        f"Target audience: {build_data.get('audience') or 'Not specified'}\\n\\n"
+        f"{page_lines}\\n\\n{feature_lines}\\n\\n"
+        f"{flow_lines}\\n\\n{content_lines}\\n\\n{asset_lines}\\n\\n"
+        f"Items / offerings: {item_summary}\\n"
+        f"Design: {build_data['design_style'].title()} — {build_data.get('design_direction') or 'AI-selected direction'}\\n"
+        f"Theme: {build_data['theme']}\\n\\n"
+        "Review the proposed structure and functionality. If anything is missing or wrong, paste a revised prompt. "
+        "The blueprint is saved with this project and will guide generation."
     )
     keyboard = [
         ["🚀 Generate website"],
