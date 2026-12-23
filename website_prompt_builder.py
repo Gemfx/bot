@@ -22,7 +22,7 @@ def _clean_text(value, maximum=240, default=""):
     return re.sub(r"\s+", " ", str(value)).strip()[:maximum]
 
 
-def _clean_string_list(value, maximum_items=30, maximum_length=180):
+def _clean_string_list(value, maximum_items=30, maximum_length=15000):
     if not isinstance(value, list):
         return []
     result = []
@@ -173,8 +173,8 @@ def parse_website_prompt(prompt: str) -> dict:
         "pages": pages,
         "features": features,
         "navigation": navigation,
-        "items": _clean_string_list(data.get("items"), 60, 180),
-        "content_requirements": _clean_string_list(data.get("content_requirements"), 40, 180),
+        "items": _clean_string_list(data.get("items"), 60, 15000),
+        "content_requirements": _clean_string_list(data.get("content_requirements"), 40, 15000),
         "assets_needed": _clean_string_list(data.get("assets_needed"), 30, 140),
         "user_flows": _clean_string_list(data.get("user_flows"), 20, 240),
         "theme": "custom" if theme_hex else theme,
