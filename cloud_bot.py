@@ -1967,7 +1967,7 @@ async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_
         else:
             rendered = [f"• {str(value)[:150]}" for value in values[:limit]]
         suffix = f"\n• +{len(values) - limit} more" if len(values) > limit else ""
-        return label + ":\n" + "\\n".join(rendered) + suffix
+        return label + ":\n" + "\n".join(rendered) + suffix
 
     page_lines = preview_lines("Pages", build_data.get("pages", []), 10)
     feature_lines = preview_lines("Features", build_data.get("features", []), 12)
@@ -1977,7 +1977,7 @@ async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_
     interaction_records = build_data.get("interaction_map", [])
     interaction_lines = "Interaction plan: To be confirmed during implementation"
     if interaction_records:
-        interaction_lines = "Interaction plan:\\n" + "\n".join(
+        interaction_lines = "Interaction plan:\\n" + "\\n".join(
             f"• {str(item.get('element') or 'Control')[:70]} — "
             f"{str(item.get('action') or 'Action to define')[:100]} "
             f"[{str(item.get('status') or 'review')[:30]}]"
@@ -1986,7 +1986,7 @@ async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_
     setup_records = build_data.get("setup_requirements", [])
     setup_lines = "External setup: None identified at blueprint stage"
     if setup_records:
-        setup_lines = "What I need from you / external setup:\\n" + "\n".join(
+        setup_lines = "What I need from you / external setup:\\n" + "\\n".join(
             f"• {str(item.get('needed') or 'Setup detail')[:100]} — "
             f"{str(item.get('feature') or 'Feature')[:70]}. "
             f"Why: {str(item.get('reason') or 'Required for implementation')[:110]}. "
