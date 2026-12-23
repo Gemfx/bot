@@ -255,7 +255,7 @@ def render_designed_website(data: dict) -> str:
 </style></head><body data-page="home" data-layout="{layout}">
 <header class="site-header"><div class="nav-wrap"><a class="brand" href="/apps/__SITE_ID__/home">{logo_markup}</a><button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-navigation">Menu</button><nav class="nav-links" id="site-navigation" aria-label="Main navigation">{nav}</nav></div></header>
 {"".join(page_markup)}
-<footer class="site-footer"><div class="footer-inner"><strong>{html.escape(title)}</strong><nav class="footer-nav" aria-label="Footer navigation">{footer_links}</nav></div></footer>
+<footer class="site-footer"><div class="footer-inner"><strong class="footer-brand">{logo_markup}</strong><nav class="footer-nav" aria-label="Footer navigation">{footer_links}</nav></div></footer>
 <script type="application/json" id="site-route-manifest">{route_manifest}</script>
 <script>
 const header=document.querySelector('.site-header'),toggle=document.querySelector('.menu-toggle');
