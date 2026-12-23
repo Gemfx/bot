@@ -49,6 +49,7 @@ def generate_logo_asset(
     if not api_key:
         raise RuntimeError("AI logo generation is not configured. Add GEMINI_API_KEY to the Render environment variables and redeploy.")
     from google import genai
+    from google.genai import types
     from PIL import Image
 
     brand_name = str(brand_name or "").strip()
@@ -78,7 +79,17 @@ def generate_logo_asset(
             "\n\nREVISION REQUEST: " + str(revision)[:700]
             + ". Preserve the core brand identity and improve only what this instruction requests."
         )
-    client = genai.Client(api_key=api_key)
+    # Bound the provider request itself. asyncio.wait_for() around a worker thread
+    # cannot stop the synchronous SDK call, so enforce the transport timeout here.
+    # Disable SDK retries for this expensive operation: a 429 Retry-After can otherwise
+    # make the SDK sleep far longer than the Telegram handler's own timeout.
+    client = genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(
+            timeout=105_000,
+            retry_options=types.HttpRetryOptions(attempts=1),
+        ),
+    )
     model = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image").strip() or "gemini-3.1-flash-image"
     kwargs = {
         "model": model,
