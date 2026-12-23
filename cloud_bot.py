@@ -476,6 +476,7 @@ async def lifespan(app: FastAPI):
         # Route inline-keyboard callbacks globally. ConversationHandler can otherwise
         # swallow callback updates when its current state is out of sync.
         tg_app_global.add_handler(CallbackQueryHandler(crypto_coin_callback, pattern=r"^cc:"))
+        tg_app_global.add_handler(CallbackQueryHandler(crypto_menu_callback, pattern=r"^crypto:"))
         tg_app_global.add_handler(MessageHandler(filters.StatusUpdate.WEB_APP_DATA, handle_webapp_order))
         tg_app_global.add_handler(CommandHandler(["help", "HELP"], tg_help))
         tg_app_global.add_handler(CommandHandler(["sm", "SM"], tg_social_media))
@@ -3692,39 +3693,109 @@ async def tg_social_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(result[:4000])
 
 
+CRYPTO_POPULAR_COINS = [
+    ("Bitcoin", "bitcoin", "BTC"), ("Ethereum", "ethereum", "ETH"),
+    ("Tether", "tether", "USDT"), ("BNB", "binancecoin", "BNB"),
+    ("XRP", "ripple", "XRP"), ("Solana", "solana", "SOL"),
+    ("Dogecoin", "dogecoin", "DOGE"), ("Cardano", "cardano", "ADA"),
+    ("TRON", "tron", "TRX"), ("Shiba Inu", "shiba-inu", "SHIB"),
+]
+
+
+def crypto_menu_keyboard():
+    rows = []
+    for i in range(0, len(CRYPTO_POPULAR_COINS), 2):
+        rows.append([
+            InlineKeyboardButton(f"{name} ({symbol})", callback_data=f"crypto:coin:{coin_id}")
+            for name, coin_id, symbol in CRYPTO_POPULAR_COINS[i:i + 2]
+        ])
+    rows.append([InlineKeyboardButton("🔎 Search any other coin", callback_data="crypto:search")])
+    return InlineKeyboardMarkup(rows)
+
+
+def crypto_price_text(coin, price):
+    symbol = str(coin.get("symbol", "")).upper()
+    value = f"{price:,.10f}".rstrip("0").rstrip(".")
+    if "." not in value:
+        value += ".00"
+    return f"💵 {coin.get('name', 'Coin')} ({symbol}): ${value} USD"
+
+
+async def send_crypto_price(message, coin_id, coin_name="this coin"):
+    try:
+        price = await asyncio.to_thread(fetch_crypto_price_by_id, coin_id)
+        if price is None:
+            await message.edit_text(f"⚠️ {coin_name} was found, but its USD price is currently unavailable.")
+            return
+        await message.edit_text(crypto_price_text({"name": coin_name, "symbol": ""}, price),
+                                reply_markup=InlineKeyboardMarkup([[
+                                    InlineKeyboardButton("⬅️ Back to coins", callback_data="crypto:menu")
+                                ]]))
+    except requests.RequestException as exc:
+        print(f"[!] Crypto provider request failed: {type(exc).__name__}: {exc}")
+        await message.edit_text("⚠️ The crypto price service is temporarily unavailable. Please try again shortly.")
+    except Exception as exc:
+        print(f"[!] Crypto lookup failed: {type(exc).__name__}: {exc}")
+        await message.edit_text("⚠️ I couldn't complete that crypto lookup. Please try again shortly.")
+
+
+async def crypto_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    action = (query.data or "").split(":")
+    if len(action) == 2 and action[1] == "menu":
+        return await query.edit_message_text("💹 Choose a cryptocurrency:", reply_markup=crypto_menu_keyboard())
+    if len(action) == 2 and action[1] == "search":
+        return await query.edit_message_text(
+            "🔎 To search the full CoinGecko catalogue, send the coin name, ticker or ID with the command.\n"
+            "Example: /crypto pepe"
+        )
+    if len(action) == 3 and action[1] == "coin":
+        coin_id = action[2]
+        coin = next((item for item in CRYPTO_POPULAR_COINS if item[1] == coin_id), None)
+        if not coin:
+            return await query.edit_message_text("That coin option is no longer available.")
+        status = await query.edit_message_text(f"🔎 Fetching {coin[0]} price…")
+        return await send_crypto_price(status, coin_id, coin[0])
+
+
 async def tg_crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not allow_command_request("telegram", update.effective_user.id if update.effective_user else None, "crypto"):
         return await update.effective_message.reply_text("Please slow down and try again in a minute.")
     query = " ".join(context.args or []).strip()
     if not query:
         return await update.effective_message.reply_text(
-            "💹 Send a cryptocurrency name, ticker or CoinGecko ID.\n"
-            "Examples: /crypto btc, /crypto ethereum, /crypto shib"
+            "💹 Choose a coin below, or search the full catalogue.",
+            reply_markup=crypto_menu_keyboard()
         )
     status = await update.effective_message.reply_text("🔎 Searching the cryptocurrency catalogue…")
     try:
         resolved = await asyncio.to_thread(resolve_crypto_coin, query)
         if resolved["status"] == "ambiguous":
-            choices = resolved["matches"]
-            lines = ["I found more than one matching coin. Please use its full name or CoinGecko ID:"]
-            lines.extend(
-                f"• {coin.get('name', 'Unknown')} ({str(coin.get('symbol', '')).upper()}) — {coin.get('id')}"
-                for coin in choices
+            keyboard = [[InlineKeyboardButton(
+                f"{coin.get('name', 'Unknown')} ({str(coin.get('symbol', '')).upper()})",
+                callback_data=f"crypto:coin:{coin['id']}"
+            )] for coin in resolved["matches"] if coin.get("id")]
+            return await status.edit_text(
+                "I found several matching assets. Choose the correct one:",
+                reply_markup=InlineKeyboardMarkup(keyboard) if keyboard else None
             )
-            return await status.edit_text("\\n".join(lines))
         if resolved["status"] == "not_found":
             return await status.edit_text(
-                f"❌ I couldn't find a cryptocurrency matching “{query}” in the provider's catalogue."
+                f"❌ I couldn't find “{query}” in the CoinGecko catalogue. Try the full name or coin ID."
             )
+        if resolved["status"] != "ok":
+            return await status.edit_text("Please enter a cryptocurrency name, ticker or CoinGecko ID.")
         coin = resolved["coin"]
         price = await asyncio.to_thread(fetch_crypto_price_by_id, coin["id"])
         if price is None:
             return await status.edit_text(
                 f"⚠️ {coin.get('name', query)} was found, but its USD price is currently unavailable."
             )
-        await status.edit_text(
-            f"💵 {coin.get('name', query)} ({str(coin.get('symbol', '')).upper()}): ${price:,.10f}".rstrip("0").rstrip(".")
-        )
+        keyboard = InlineKeyboardMarkup([[
+            InlineKeyboardButton("⬅️ Back to coins", callback_data="crypto:menu")
+        ]])
+        await status.edit_text(crypto_price_text(coin, price), reply_markup=keyboard)
     except requests.RequestException as exc:
         print(f"[!] Crypto provider request failed: {type(exc).__name__}: {exc}")
         await status.edit_text("⚠️ The crypto price service is temporarily unavailable. Please try again shortly.")
