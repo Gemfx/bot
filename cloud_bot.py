@@ -193,6 +193,16 @@ async def access_decision_callback(update: Update, context: ContextTypes.DEFAULT
             )
         except Exception as exc:
             print(f"[!] Could not notify Telegram user about access decision: {exc}")
+    elif record.get("platform") == "discord" and discord_bot_global:
+        try:
+            target = await discord_bot_global.fetch_user(int(record["user_id"]))
+            await target.send(
+                "✅ Your access has been approved. You can now use the bot."
+                if decision == "approved" else
+                "Your access request was not approved. Contact the bot owner if you think this is a mistake."
+            )
+        except Exception as exc:
+            print(f"[!] Could not notify Discord user about access decision: {exc}")
 
 try:
     TELEGRAM_API_ID = int(os.getenv("TELEGRAM_API_ID", "0").strip() or "0")
