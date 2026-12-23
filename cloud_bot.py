@@ -2401,7 +2401,7 @@ async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 def resolve_colour_name(value: str) -> str | None:
     """Convert a plain-language colour name into a safe CSS hex value."""
-    name = re.sub(r"\\s+", " ", str(value or "").strip().lower())
+    name = " ".join(str(value or "").strip().lower().split())
     aliases = {
         "wine": "#722F37", "wine red": "#722F37", "burgundy": "#800020",
         "maroon": "#800000", "royal blue": "#4169E1", "navy blue": "#000080",
