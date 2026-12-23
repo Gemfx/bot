@@ -1258,6 +1258,13 @@ class PreviewSaveRollbackTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TelegramWebhookEndpointTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self._previous_ready = cloud_bot.telegram_service_ready
+        cloud_bot.telegram_service_ready = True
+
+    def tearDown(self):
+        cloud_bot.telegram_service_ready = self._previous_ready
+
     def make_request(self, body=b'{"update_id":123}', secret="test-webhook-secret"):
         from starlette.requests import Request
 
@@ -1299,7 +1306,7 @@ class TelegramWebhookEndpointTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_webhook_parses_and_queues_valid_update(self):
         from unittest.mock import AsyncMock
-        update = object()
+        update = type("Update", (), {"update_id": 123})()
         app = type("App", (), {"bot": object(), "update_queue": AsyncMock()})()
         with patch.object(cloud_bot, "TELEGRAM_UPDATE_MODE", "webhook"), \
              patch.object(cloud_bot, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret"), \
