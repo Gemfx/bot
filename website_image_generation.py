@@ -140,7 +140,7 @@ def generate_logo_data_uri(title: str, description: str, site_type: str, design_
         return None
 
 
-def generate_hero_image_data_uri(title: str, description: str, site_type: str, design_style: str) -> str | None:
+def generate_hero_image_data_uri(title: str, description: str, site_type: str, design_style: str, design_direction: str = "", image_brief: str = "") -> str | None:
     """Return a compressed JPEG data URI, or None when generation is unavailable."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
@@ -151,15 +151,18 @@ def generate_hero_image_data_uri(title: str, description: str, site_type: str, d
 
         prompt = (
             "Create a polished, premium-quality website hero photograph. "
-            "It must be a realistic commercial photograph, not a website screenshot, "
-            "not a collage, and contain no text, letters, logos, watermarks, or UI. "
+            "Create a distinctive, industry-specific editorial hero image, not a generic stock-photo cliché. "
+            "It must be a realistic commercial photograph, not a website screenshot, dashboard, generic UI, "
+            "collage, and contain no text, letters, logos, watermarks or UI unless the brief explicitly requests a real interface. "
             f"Business/website name: {str(title)[:100]}. "
-            f"Business description: {str(description)[:500]}. "
-            f"Business category: {str(site_type)[:40]}. "
-            f"Visual direction: {str(design_style)[:40]}. "
-            "Compose the subject with clear visual hierarchy and generous negative space, "
-            "with professional lighting and an editorial art direction suitable for a "
-            "responsive website hero banner."
+            f"Business description: {str(description)[:700]}. "
+            f"Business category: {str(site_type)[:60]}. "
+            f"Design style: {str(design_style)[:50]}. "
+            f"Art direction: {str(design_direction)[:700]}. "
+            f"Specific image brief: {str(image_brief)[:350]}. "
+            "Show a subject, setting and visual atmosphere that directly communicate this business and its audience. "
+            "Avoid unrelated props, repeated generic office-team scenes and default technology dashboards. "
+            "Compose with a clear focal point, considered lighting and intentional negative space for responsive cropping."
         )
         client = genai.Client(api_key=api_key)
         model = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image").strip() or "gemini-3.1-flash-image"
