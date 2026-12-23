@@ -253,7 +253,7 @@ SITE_REQUEST_IDEMPOTENCY = {}
 COINGECKO_COIN_CATALOGUE = []
 COINGECKO_CATALOGUE_FETCHED_AT = 0
 
-STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME, STEP_STYLE, STEP_PROMPT, STEP_PROMPT_REVIEW, STEP_PROMPT_DETAILS, STEP_ASSETS = range(10)
+STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME, STEP_STYLE, STEP_PROMPT, STEP_PROMPT_REVIEW, STEP_PROMPT_DETAILS, STEP_ASSETS, STEP_GUIDED_DETAILS = range(11)
 
 DYNAMIC_CONFIG = {
     "polling_interval": 900,
@@ -308,6 +308,7 @@ async def lifespan(app: FastAPI):
                 STEP_PROMPT_REVIEW: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_review)],
                 STEP_PROMPT_DETAILS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_details)],
                 STEP_ASSETS: [MessageHandler(filters.PHOTO, build_step_asset_photo), MessageHandler(filters.Document.IMAGE, build_step_asset_document), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_assets)],
+                STEP_GUIDED_DETAILS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_guided_details)],
             },
             fallbacks=[CommandHandler(["cancel", "CANCEL"], build_cancel)],
         )
@@ -2815,9 +2816,59 @@ async def build_step_style(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return STEP_STYLE
     context.user_data["build_data"]["design_style"] = style
     context.user_data["build_data"]["animations"] = True
+    await update.effective_message.reply_text(
+        "📝 **Your website content**\\n\\nBefore the visual assets, share what should appear in the About section and any public contact details you want displayed. You can write naturally, or use labels such as About:, Email:, Phone/WhatsApp:, Address:, Website: and Social links:. Type skip if you do not want to add these now.",
+        reply_markup=ReplyKeyboardRemove(),
+        parse_mode="Markdown",
+    )
+    return STEP_GUIDED_DETAILS
+
+
+async def build_step_guided_details(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        await update.effective_message.reply_text("Website content intake is available to the bot owner only.")
+        return ConversationHandler.END
+    notes = (update.effective_message.text or "").strip()
+    if not notes:
+        await update.effective_message.reply_text("Please share the About/contact details or type skip.")
+        return STEP_GUIDED_DETAILS
+    build_data = context.user_data.setdefault("build_data", {})
+    if notes.casefold() not in {"skip", "none", "no"}:
+        import re
+        lines = [line.strip() for line in notes.splitlines() if line.strip()]
+        about_lines = []
+        contact = {}
+        social_links = []
+        for line in lines:
+            label, sep, value = line.partition(":")
+            key = label.strip().lower()
+            value = value.strip()
+            if not sep:
+                about_lines.append(line)
+            elif key in {"about", "about us", "our story", "mission", "background"}:
+                about_lines.append(value)
+            elif key in {"email", "e-mail"} and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+                contact["email"] = value[:240]
+            elif key in {"phone", "telephone", "whatsapp", "phone/whatsapp"} and re.search(r"\+?[0-9][0-9\s().-]{6,}[0-9]", value):
+                contact["whatsapp" if "whatsapp" in key else "phone"] = value[:240]
+            elif key in {"address", "office address", "location"} and value:
+                contact["address"] = value[:240]
+            elif key in {"website", "url"} and value.startswith(("https://", "http://")):
+                contact["website"] = value[:240]
+            elif key in {"social", "social links", "instagram", "facebook", "linkedin", "tiktok", "x"} and value:
+                social_links.extend(re.findall(r"https?://[^\s,]+", value)[:8])
+            else:
+                about_lines.append(line)
+        if not about_lines:
+            # If the owner wrote a free-form response, preserve it as About copy.
+            about_lines = [line for line in lines if not re.match(r"^(email|e-mail|phone|telephone|whatsapp|address|office address|location|website|url|social links?)\s*:", line, re.I)]
+        build_data["about_text"] = " ".join(about_lines)[:1200]
+        if social_links:
+            contact["social_links"] = social_links[:12]
+        build_data["contact_details"] = contact
     context.user_data["awaiting_asset_kind"] = "logo"
     await update.effective_message.reply_text(
-        "🖼️ **Brand assets — optional**\\n\\nUpload your logo first (image/photo), or choose Generate AI logo / Skip logo. After that, you can upload a background image for the whole website, including About and Contact.",
+        "🖼️ **Brand assets — optional**\\n\\nUpload your logo first, or choose Generate AI logo / Skip logo. Then you can upload a background image for the whole website, including About and Contact.",
         reply_markup=ReplyKeyboardMarkup([["✨ Generate AI logo", "Skip logo"], ["Skip background", "🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True),
         parse_mode="Markdown",
     )
