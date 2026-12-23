@@ -253,7 +253,7 @@ SITE_REQUEST_IDEMPOTENCY = {}
 COINGECKO_COIN_CATALOGUE = []
 COINGECKO_CATALOGUE_FETCHED_AT = 0
 
-STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME, STEP_STYLE, STEP_PROMPT, STEP_PROMPT_REVIEW, STEP_PROMPT_DETAILS = range(9)
+STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME, STEP_STYLE, STEP_PROMPT, STEP_PROMPT_REVIEW, STEP_PROMPT_DETAILS, STEP_ASSETS = range(10)
 
 DYNAMIC_CONFIG = {
     "polling_interval": 900,
@@ -307,6 +307,7 @@ async def lifespan(app: FastAPI):
                 STEP_PROMPT: [MessageHandler(filters.Document.ALL, build_step_prompt_document), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt)],
                 STEP_PROMPT_REVIEW: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_review)],
                 STEP_PROMPT_DETAILS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_details)],
+                STEP_ASSETS: [MessageHandler(filters.PHOTO, build_step_asset_photo), MessageHandler(filters.Document.IMAGE, build_step_asset_document), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_assets)],
             },
             fallbacks=[CommandHandler(["cancel", "CANCEL"], build_cancel)],
         )
@@ -969,6 +970,14 @@ def render_interactive_webapp(data: dict) -> str:
     safe_about_title = html_lib.escape(about_title)
     safe_about_text = html_lib.escape(about_text)
     safe_title = html_lib.escape(title)
+    logo_image = safe_text(data.get("logo_image"), "", 500000)
+    background_image = safe_text(data.get("background_image"), "", 500000)
+    def safe_image_data_uri(value):
+        return value if re.fullmatch(r"data:image/(?:webp|jpeg|png);base64,[A-Za-z0-9+/=]+", value or "") else ""
+    logo_image = safe_image_data_uri(logo_image)
+    background_image = safe_image_data_uri(background_image)
+    logo_html = f'<img class="brand-logo" src="{logo_image}" alt="{safe_title} logo">' if logo_image else '<span class="brand-mark" aria-hidden="true"></span>'
+    site_background_style = f'--site-background-image:url("{background_image}")' if background_image else '--site-background-image:none'
     safe_desc = html_lib.escape(desc)
     safe_eyebrow = html_lib.escape(eyebrow)
     safe_headline = html_lib.escape(headline)
@@ -994,12 +1003,9 @@ def render_interactive_webapp(data: dict) -> str:
         if name.strip():
             items.append({"name": safe_text(name, "Item", 100), "price": safe_text(price, "Explore", 50), "symbol": symbol, "id": asset_id, "category": category})
     if not items:
-        fallback = {
-            "store": ["Featured collection", "Everyday essentials", "New arrivals"],
-            "booking": ["Consultation", "Standard service", "Premium service"],
-            "crypto": [{"name":"Bitcoin","symbol":"BTC","id":"bitcoin"},{"name":"Ethereum","symbol":"ETH","id":"ethereum"}],
-        }
-        items = [{"name": str(x.get("name")), "price": "Explore", "symbol": str(x.get("symbol","")), "id": str(x.get("id",""))} if isinstance(x,dict) else {"name":x,"price":"Price on request","symbol":"","id":""} for x in fallback.get(app_type, ["Featured service", "Personal consultation", "Get in touch"])]
+        # Never present invented products, services, properties or events as real listings.
+        # An empty listing is preferable to fabricated business content.
+        items = []
     # Free category-matched Unsplash photography; CSS gradients remain as a fallback.
     photo_ids = {
         "store": ["photo-1523275335684-37898b6baf30", "photo-1542291026-7eec264c27ff", "photo-1529139574466-a303027c1d8b"],
@@ -1092,12 +1098,12 @@ def render_interactive_webapp(data: dict) -> str:
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{{--accent:{accent};--ink:#17201d;--muted:#69736e;--paper:#f6f7f4;--surface:#fff;--line:#e6eae6}}
-*{{box-sizing:border-box}}html{{scroll-behavior:smooth}}body{{margin:0;background:var(--paper);color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}}
+*{{box-sizing:border-box}}html{{scroll-behavior:smooth}}body{{margin:0;background-color:var(--paper);background-image:linear-gradient(180deg,color-mix(in srgb,var(--paper) 84%,transparent),color-mix(in srgb,var(--paper) 94%,transparent)),var(--site-background-image);background-size:cover;background-position:center;background-attachment:fixed;color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}}
 button,a{{font:inherit}}a{{color:inherit;text-decoration:none}}button{{cursor:pointer}}
 .announcement{{background:#17201d;color:#fff;text-align:center;padding:10px 16px;font-size:11px;letter-spacing:1.6px;text-transform:uppercase}}
 header{{background:#ffffffed;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:4;backdrop-filter:blur(14px)}}
 .nav{{max-width:1160px;margin:auto;padding:17px 24px;display:flex;align-items:center;justify-content:space-between;gap:20px;position:relative}}.mobile-menu-toggle{{display:none;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;padding:9px 12px;font:inherit;font-weight:750;cursor:pointer}}
-.brand{{font-size:20px;font-weight:850;letter-spacing:-.7px}}.brand-mark{{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--accent);margin-right:9px}}
+.brand{{font-size:20px;font-weight:850;letter-spacing:-.7px;display:inline-flex;align-items:center;gap:10px}}.brand-mark{{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--accent);margin-right:0}}.brand-logo{{width:auto;height:42px;max-width:150px;object-fit:contain;display:block}}
 .navlinks{{display:flex;gap:25px;font-size:12px;font-weight:700;color:#59635e}}.navlinks a:hover{{color:var(--accent)}}
 .nav-cta,.primary{{border:0;background:var(--accent);color:#fff;padding:12px 18px;border-radius:999px;font-weight:800;font-size:12px;box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 22%,transparent)}}
 .hero{{max-width:1160px;margin:auto;padding:76px 24px 58px;display:grid;grid-template-columns:1.05fr .95fr;gap:42px;align-items:center}}
@@ -1128,9 +1134,9 @@ h2{{font-size:clamp(28px,4vw,40px);letter-spacing:-1.5px;margin:0}}.section-sub{
 .card-art{{height:155px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 20%,white),#e9eee9);display:flex;align-items:center;justify-content:center;color:var(--accent);font-size:40px;font-weight:900}}
 .card-body{{padding:19px;display:flex;flex-direction:column;flex:1}}.card h3{{font-size:17px;letter-spacing:-.4px;margin:0 0 8px}}.card p{{font-size:12px;color:var(--muted);line-height:1.65;margin:0 0 18px;flex:1}}
 .card-foot{{display:flex;align-items:center;justify-content:space-between;gap:12px}}.price{{font-size:12px;font-weight:850}}.item-btn{{border:0;background:#17201d;color:#fff;padding:10px 14px;border-radius:999px;font-size:11px;font-weight:850}}
-.about{{max-width:1160px;margin:0 auto 70px;padding:0 24px}}.about-inner{{background:#17201d;color:#fff;border-radius:24px;padding:32px;display:grid;grid-template-columns:1fr auto;gap:25px;align-items:center}}
+.about{{max-width:1160px;margin:0 auto 70px;padding:0 24px}}.about-inner{{background-color:#17201d;background-image:linear-gradient(115deg,#17201deF,#17201db8),var(--site-background-image);background-size:cover;background-position:center;color:#fff;border-radius:24px;padding:32px;display:grid;grid-template-columns:1fr auto;gap:25px;align-items:center}}
 .about p{{color:#c3cec6;line-height:1.7;font-size:13px;max-width:700px}}.about .primary{{white-space:nowrap}}
-footer{{background:#121a16;color:white;padding:35px 24px}}.footer-inner{{max-width:1160px;margin:auto;display:flex;justify-content:space-between;gap:20px;align-items:center}}footer p{{color:#aeb9b1;font-size:12px;line-height:1.7;max-width:580px}}
+footer{{background-color:#121a16;background-image:linear-gradient(115deg,#121a16ed,#121a1699),var(--site-background-image);background-size:cover;background-position:center;color:white;padding:35px 24px}}.footer-inner{{max-width:1160px;margin:auto;display:flex;justify-content:space-between;gap:20px;align-items:center}}footer p{{color:#aeb9b1;font-size:12px;line-height:1.7;max-width:580px}}
 .overlay{{display:none;position:fixed;inset:0;background:#0008;z-index:8}}.overlay.open{{display:block}}.drawer{{position:fixed;right:0;top:0;height:100%;width:min(440px,100%);background:white;z-index:9;padding:25px;transform:translateX(105%);transition:transform .25s;overflow:auto}}.drawer.open{{transform:translateX(0)}}
 .drawer-head{{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:18px}}.drawer h3{{font-size:26px;margin:0}}.close{{border:0;background:none;font-size:26px}}
 .cart-line{{display:flex;justify-content:space-between;gap:10px;padding:16px 0;border-bottom:1px solid var(--line)}}.qty{{display:flex;align-items:center;gap:9px;margin-top:10px;flex-wrap:wrap}}.qty button{{border:1px solid var(--line);background:white;color:var(--ink);min-width:32px;height:32px;padding:0 9px;border-radius:9px;font-weight:800;cursor:pointer;transition:background .2s,border-color .2s}}.qty button:hover{{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,white)}}.qty button:disabled{{opacity:.55;cursor:not-allowed}}.qty span{{min-width:20px;text-align:center;font-weight:800;font-variant-numeric:tabular-nums}}.qty .secondary{{font-size:11px;font-weight:700;padding:0 10px;color:var(--muted)}}.checkout:disabled{{cursor:not-allowed;opacity:.55}}.checkout[aria-busy="true"]{{opacity:.75;cursor:wait}}.form-feedback{{min-height:1.4em;margin:8px 0;color:var(--muted);font-size:13px}}.form-feedback[data-state="error"]{{color:#b42318}}.form-feedback[data-state="success"]{{color:#16803c}}
@@ -1299,11 +1305,11 @@ body[data-animations="on"] .primary:hover,body[data-animations="on"] .nav-cta:ho
 .skip-link:focus{{top:12px}}
 :focus-visible{{outline:3px solid var(--accent);outline-offset:3px}}
 
-</style></head><body data-site-type="{app_type}" data-design-style="{design_style}" data-animations="{"on" if animations_enabled else "off"}">
+</style></head><body style="{site_background_style}" data-site-type="{app_type}" data-design-style="{design_style}" data-animations="{"on" if animations_enabled else "off"}">
 <a class="skip-link" href="#home">Skip to main content</a>
 <div class="announcement">A considered experience, made around you</div>
-<header><nav class="nav" id="siteNav" aria-label="Main navigation"><a class="brand" href="#home"><span class="brand-mark"></span>{safe_title}</a><div class="navlinks" id="siteNavLinks"><a href="#home">Home</a><a href="#offerings">{safe_section}</a><a href="#about">About</a><a href="#contact">Contact</a></div><div class="nav-tools"><button class="mobile-menu-toggle" id="mobileMenuToggle" type="button" aria-expanded="false" aria-controls="siteNavLinks" aria-label="Open navigation menu">☰ Menu</button><button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch colour theme">☾ Dark</button><button class="nav-cta" id="navAction">{'View bag' if app_type == 'store' else 'Get started'}</button></div></nav></header>
-<main id="home"><section class="hero"><div><div class="eyebrow">{safe_eyebrow}</div><h1>{safe_headline}</h1><p class="hero-copy">{safe_desc}</p><div class="hero-actions"><a class="primary" href="#offerings">{safe_primary_cta}</a><a class="secondary" href="#about">{safe_secondary_cta}</a></div></div><div class="hero-art"><img class="hero-photo" src="https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&amp;fit=crop&amp;w=1400&amp;q=85" alt="{safe_title} featured image" fetchpriority="high" referrerpolicy="no-referrer"><div class="hero-art-label">{safe_title}<br><span style="font-size:12px;font-weight:600;letter-spacing:1px">THOUGHTFULLY MADE · READY FOR YOU</span></div></div></section>
+<header><nav class="nav" id="siteNav" aria-label="Main navigation"><a class="brand" href="#home">{logo_html}<span>{safe_title}</span></a><div class="navlinks" id="siteNavLinks"><a href="#home">Home</a><a href="#offerings">{safe_section}</a><a href="#about">About</a><a href="#contact">Contact</a></div><div class="nav-tools"><button class="mobile-menu-toggle" id="mobileMenuToggle" type="button" aria-expanded="false" aria-controls="siteNavLinks" aria-label="Open navigation menu">☰ Menu</button><button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch colour theme">☾ Dark</button><button class="nav-cta" id="navAction">{'View bag' if app_type == 'store' else 'Get started'}</button></div></nav></header>
+<main id="home"><section class="hero"><div><div class="eyebrow">{safe_eyebrow}</div><h1>{safe_headline}</h1><p class="hero-copy">{safe_desc}</p><div class="hero-actions"><a class="primary" href="#offerings">{safe_primary_cta}</a><a class="secondary" href="#about">{safe_secondary_cta}</a></div></div><div class="hero-art"><img class="hero-photo" src="{html_lib.escape(image_urls[0], quote=True) if image_urls else 'https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&amp;fit=crop&amp;w=1400&amp;q=85'}" alt="{safe_title} featured image" fetchpriority="high" referrerpolicy="no-referrer"><div class="hero-art-label">{safe_title}<br><span style="font-size:12px;font-weight:600;letter-spacing:1px">THOUGHTFULLY MADE · READY FOR YOU</span></div></div></section>
 <section class="trust"><div>✦ Thoughtfully curated<span>Clear information and an easy experience.</span></div><div>◎ Made for people<span>Designed to work beautifully on mobile.</span></div><div>↗ Easy next steps<span>Send enquiries and requests directly.</span></div></section>
 {experience_html}
  <section class="section" id="offerings"><div class="section-head"><div><div class="eyebrow">DISCOVER</div><h2>{safe_section}</h2><p class="section-sub">{safe_subtitle}</p></div></div><div class="listing-tools"><div class="listing-controls"><input class="listing-search" id="itemSearch" type="search" placeholder="Search {safe_section.lower()}..." aria-label="Search listings" autocomplete="off"><select class="listing-sort" id="itemCategory" aria-label="Filter by category"><option value="all">All categories</option></select><select class="listing-sort" id="itemSort" aria-label="Sort listings"><option value="featured">Featured order</option><option value="az">Name: A to Z</option><option value="za">Name: Z to A</option><option value="price_low">Price: Low to high</option><option value="price_high">Price: High to low</option></select><button class="listing-sort" id="clearListingFilters" type="button">Clear filters</button></div><span class="listing-count" id="listingCount" aria-live="polite"></span></div><div class="grid" id="items"></div><div class="empty-results" id="emptyResults" role="status">No matching results. Try a different search.</div></section>
@@ -2620,7 +2626,7 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
         build_data["theme"] = theme
         build_data.pop("theme_hex", None)
     await update.message.reply_text(
-        "✨ Step 6 of 6: Choose a design style. Visitors can switch between light and dark mode on the finished website.",
+        "✨ Step 6 of 7: Choose the overall visual direction. This applies across the whole website—not only the cards.",
         reply_markup=design_style_keyboard()
     )
     return STEP_STYLE
@@ -2737,7 +2743,13 @@ async def build_step_style(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         await update.message.reply_text("Please select one of the seven design styles shown.")
         return STEP_STYLE
-    return await publish_built_site(update, context)
+    context.user_data["awaiting_asset_kind"] = "logo"
+    await update.message.reply_text(
+        "🖼️ **Brand assets — optional**\n\nUpload your logo first (image/photo), or choose Generate AI logo / Skip logo. After that, you can upload a background image for the whole website, including About and Contact.",
+        reply_markup=ReplyKeyboardMarkup([["✨ Generate AI logo", "Skip logo"], ["Skip background", "🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True),
+        parse_mode="Markdown",
+    )
+    return STEP_ASSETS
 
 
 async def build_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
