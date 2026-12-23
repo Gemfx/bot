@@ -1977,7 +1977,7 @@ async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_
     interaction_records = build_data.get("interaction_map", [])
     interaction_lines = "Interaction plan: To be confirmed during implementation"
     if interaction_records:
-        interaction_lines = "Interaction plan:\\n" + "\\n".join(
+        interaction_lines = "Interaction plan:\\n" + "\n".join(
             f"• {str(item.get('element') or 'Control')[:70]} — "
             f"{str(item.get('action') or 'Action to define')[:100]} "
             f"[{str(item.get('status') or 'review')[:30]}]"
@@ -1986,7 +1986,7 @@ async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_
     setup_records = build_data.get("setup_requirements", [])
     setup_lines = "External setup: None identified at blueprint stage"
     if setup_records:
-        setup_lines = "What I need from you / external setup:\\n" + "\\n".join(
+        setup_lines = "What I need from you / external setup:\\n" + "\n".join(
             f"• {str(item.get('needed') or 'Setup detail')[:100]} — "
             f"{str(item.get('feature') or 'Feature')[:70]}. "
             f"Why: {str(item.get('reason') or 'Required for implementation')[:110]}. "
@@ -3277,8 +3277,8 @@ async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data["logo_brief"] = {}
         await update.effective_message.reply_text(
             "✨ AI LOGO STUDIO\n\nFill in the brand details below. Tagline is optional.\n\n"
-            "Brand name: " + str(build_data.get("title", "")) + "\\n"
-            "Tagline: \\nIndustry: " + str(build_data.get("type", "")) + "\\n"
+            "Brand name: " + str(build_data.get("title", "")) + "\n"
+            "Tagline: \nIndustry: " + str(build_data.get("type", "")) + "\n"
             "Brand description: " + str(build_data.get("desc", "")) + "\\n\\n"
             "You can edit any of these before sending."
         )
