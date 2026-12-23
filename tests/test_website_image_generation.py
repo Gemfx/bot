@@ -74,6 +74,30 @@ class WebsiteImageGenerationTests(unittest.TestCase):
         for phrase in ("Demo", "Built with care", "Fashion", "Premium streetwear", "luxury", "navy and gold", "interlocking hands"):
             self.assertIn(phrase, calls[0]["input"])
 
+    def test_logo_provider_rejection_is_written_to_logs_with_safe_details(self):
+        class FakeBadRequestError(Exception):
+            status_code = 400
+
+        def reject_request(**kwargs):
+            raise FakeBadRequestError("Invalid response_format for this model; key=test-key")
+
+        fake_genai = types.SimpleNamespace(
+            Client=lambda **kwargs: types.SimpleNamespace(
+                interactions=types.SimpleNamespace(create=reject_request)
+            )
+        )
+        fake_google = types.ModuleType("google")
+        fake_google.genai = fake_genai
+        with patch.dict(sys.modules, {"google": fake_google}), patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}):
+            with self.assertLogs("website_image_generation", level="ERROR") as captured:
+                with self.assertRaisesRegex(RuntimeError, "BadRequestError, HTTP 400"):
+                    generate_logo_asset("Demo")
+        output = "\\n".join(captured.output)
+        self.assertIn("Invalid response_format for this model", output)
+        self.assertIn("HTTP 400", output)
+        self.assertIn("[REDACTED]", output)
+        self.assertNotIn("key=test-key", output)
+
     def test_logo_generation_supports_revision_continuation(self):
         encoded = base64.b64encode(make_png()).decode("ascii")
         response = types.SimpleNamespace(
