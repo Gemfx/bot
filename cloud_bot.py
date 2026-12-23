@@ -2147,9 +2147,18 @@ async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "blog":["The Daily Edit","Open Notebook","The Perspective Journal","Modern Dispatch"],
         "custom":["The Foundry","Northstar Studio","Mosaic Collective","Goodroot"],
     }
-    keyboard = [[name] for name in title_options.get(app_type, title_options["custom"])]
-    keyboard.append(["✍️ Enter my own name"])
-    await update.message.reply_text(f"✏️ **Step 2 of 5: {label}**\n\nChoose a name idea or enter your own:", reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True), parse_mode="Markdown")
+    title_values = title_options.get(app_type, title_options["custom"])
+    context.user_data["title_option_values"] = title_values
+    keyboard = [
+        [InlineKeyboardButton(name, callback_data=f"builder:title:{index}")]
+        for index, name in enumerate(title_values)
+    ]
+    keyboard.append([InlineKeyboardButton("✍️ Enter my own name", callback_data="builder:title:custom")])
+    await update.effective_message.reply_text(
+        f"✏️ **Step 2 of 7: {label}**\n\nChoose a name direction or enter your own:",
+        reply_markup=InlineKeyboardMarkup(keyboard),
+        parse_mode="Markdown",
+    )
     return STEP_TITLE
 DESC_OPTIONS = {
     "store": [
@@ -2330,18 +2339,18 @@ def item_selection_keyboard(context):
     options = context.user_data.get("item_option_values", ITEM_OPTIONS.get(app_type, []))
     selected = set(context.user_data.get("item_selected", []))
     keyboard = []
-    row = []
-    for option in options:
-        mark = "☑️" if option in selected else "▫️"
-        row.append(f"{mark} {option}")
-        if len(row) == 2:
-            keyboard.append(row)
-            row = []
-    if row:
+    for index in range(0, len(options), 2):
+        row = []
+        for option_index in range(index, min(index + 2, len(options))):
+            option = options[option_index]
+            mark = "☑️" if option in selected else "＋"
+            row.append(InlineKeyboardButton(f"{mark} {option}", callback_data=f"bi:toggle:{option_index}"))
         keyboard.append(row)
-    keyboard.append(["✍️ Add my own", f"✅ Done selecting ({len(selected)})"])
-    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=False)
-
+    keyboard.append([
+        InlineKeyboardButton("✍️ Add my own", callback_data="bi:custom"),
+        InlineKeyboardButton(f"Done ({len(selected)})", callback_data="bi:done"),
+    ])
+    return InlineKeyboardMarkup(keyboard)
 
 async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
