@@ -132,7 +132,7 @@ def _clean_page_records(data):
             pages.append({"name": "About", "slug": "about", "purpose": "Learn about the business and its approach.", "blocks": []})
     if pages[0]["slug"] != "home":
         pages.insert(0, {"name": "Home", "slug": "home", "purpose": _text(data.get("primary_goal") or data.get("desc"), 300), "blocks": []})
-    if (data.get("items") or data.get("services")) and not any(page["slug"] in {"services", "offerings", "products", "menu"} for page in pages):
+    if (data.get("items") or data.get("services")) and not any(page["slug"] in {"services", "offerings", "products", "menu", "programmes", "properties", "events"} for page in pages):
         label = _offerings_page_name(data)
         pages.append({"name": label, "slug": _slug(label), "purpose": "Explore the products, programmes or services provided by the business.", "blocks": []})
     if _text(data.get("about_text"), 50000) and not any(page["slug"] == "about" for page in pages):
@@ -212,7 +212,7 @@ def render_designed_website(data: dict) -> str:
                 item_title, item_description = _text(item, 120), ""
             if item_title:
                 offerings.append({"title": item_title, "description": item_description})
-        services_page = next((page for page in pages if page["slug"] in {"services", "offerings", "products", "menu"}), None)
+        services_page = next((page for page in pages if page["slug"] in {"services", "offerings", "products", "menu", "programmes", "properties", "events"}), None)
         if services_page and offerings and not services_page["blocks"]:
             services_page["blocks"] = [{"heading": "What we offer", "body": "", "layout": "feature_list", "image_brief": "", "items": offerings}]
     if not any(page["slug"] == "contact" for page in pages):
