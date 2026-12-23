@@ -2072,7 +2072,7 @@ async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return STEP_PROMPT
     if not chosen or len(chosen) > 80:
-        await update.message.reply_text("Please enter a website category or idea using no more than 80 characters.")
+        await update.effective_message.reply_text("Please enter a website category or idea using no more than 80 characters.")
         return STEP_TYPE
     if context.user_data.get("awaiting_custom_type"):
         context.user_data["build_data"]["type"] = "custom"
