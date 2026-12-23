@@ -302,8 +302,8 @@ async def lifespan(app: FastAPI):
                 STEP_TITLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_title)],
                 STEP_DESC:  [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_desc)],
                 STEP_ITEMS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
-                STEP_THEME: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_theme)],
-                STEP_STYLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_style)],
+                STEP_THEME: [CallbackQueryHandler(build_step_theme, pattern=r"^builder:theme:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_theme)],
+                STEP_STYLE: [CallbackQueryHandler(build_step_style, pattern=r"^builder:style:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_style)],
                 STEP_PROMPT: [MessageHandler(filters.Document.ALL, build_step_prompt_document), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt)],
                 STEP_PROMPT_REVIEW: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_review)],
                 STEP_PROMPT_DETAILS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_details)],
@@ -2369,9 +2369,12 @@ def theme_keyboard():
     names = list(THEME_PALETTES)
     keyboard = []
     for index in range(0, len(names), 2):
-        keyboard.append([f"🎨 {THEME_PALETTES[name]['label']}" for name in names[index:index + 2]])
-    keyboard.append(["🌈 Choose my own HEX colour"])
-    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=True)
+        keyboard.append([
+            InlineKeyboardButton(f"🎨 {THEME_PALETTES[name]['label']}", callback_data=f"builder:theme:{name}")
+            for name in names[index:index + 2]
+        ])
+    keyboard.append([InlineKeyboardButton("🌈 Custom HEX colour", callback_data="builder:theme:custom")])
+    return InlineKeyboardMarkup(keyboard)
 
 async def build_step_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chosen_title = (update.message.text or "").strip()
@@ -2639,45 +2642,52 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def design_style_keyboard():
     labels = [
-        ("minimalist", "Minimalist"),
-        ("luxury", "Luxury"),
-        ("modern", "Modern"),
-        ("corporate", "Corporate"),
-        ("creative", "Creative"),
-        ("futuristic", "Futuristic"),
+        ("minimalist", "Minimalist"), ("luxury", "Luxury"),
+        ("modern", "Modern"), ("corporate", "Corporate"),
+        ("creative", "Creative"), ("futuristic", "Futuristic"),
         ("elegant", "Elegant"),
     ]
-    keyboard = []
-    for index in range(0, len(labels), 2):
-        keyboard.append([f"✨ {label}" for _, label in labels[index:index + 2]])
-    keyboard.append(["Use default motion effects"])
-    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=True)
+    keyboard = [
+        [InlineKeyboardButton(f"✨ {label}", callback_data=f"builder:style:{value}") for value, label in labels[index:index + 2]]
+        for index in range(0, len(labels), 2)
+    ]
+    return InlineKeyboardMarkup(keyboard)
 
 
 async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chosen = (update.message.text or "").strip()
     build_data = context.user_data.get("build_data", {})
-    if chosen == "🌈 Choose my own HEX colour":
-        context.user_data["awaiting_custom_hex"] = True
-        await update.message.reply_text("Enter a HEX colour such as #FF6B6B or #123ABC:", reply_markup=ReplyKeyboardRemove())
-        return STEP_THEME
-    if context.user_data.get("awaiting_custom_hex"):
-        if not re.fullmatch(r"#[0-9a-fA-F]{6}", chosen):
-            await update.message.reply_text("That HEX colour is invalid. Enter six digits after #, for example #FF6B6B.")
+    if update.callback_query:
+        await update.callback_query.answer()
+        action = (update.callback_query.data or "").rsplit(":", 1)[-1]
+        await update.callback_query.edit_message_text("Colour selection")
+        if action == "custom":
+            context.user_data["awaiting_custom_hex"] = True
+            await update.effective_message.reply_text("Enter a HEX colour such as #FF6B6B or #123ABC:")
             return STEP_THEME
-        build_data["theme_hex"] = chosen
-        build_data["theme"] = "custom"
-        context.user_data["awaiting_custom_hex"] = False
-    else:
-        theme = next((key for key, value in THEME_PALETTES.items() if value["label"].lower() in chosen.lower()), None)
-        if not theme:
-            await update.message.reply_text("Please choose one of the displayed colours or enter your own HEX colour.")
+        if action not in THEME_PALETTES:
+            await update.effective_message.reply_text("Please choose one of the available colour options.")
             return STEP_THEME
-        build_data["theme"] = theme
+        build_data["theme"] = action
         build_data.pop("theme_hex", None)
-    await update.message.reply_text(
+    else:
+        chosen = (update.effective_message.text or "").strip()
+        if context.user_data.get("awaiting_custom_hex"):
+            if not re.fullmatch(r"#[0-9a-fA-F]{6}", chosen):
+                await update.effective_message.reply_text("That HEX colour is invalid. Enter six digits after #, for example #FF6B6B.")
+                return STEP_THEME
+            build_data["theme_hex"] = chosen
+            build_data["theme"] = "custom"
+            context.user_data["awaiting_custom_hex"] = False
+        else:
+            theme = next((key for key, value in THEME_PALETTES.items() if value["label"].lower() in chosen.lower()), None)
+            if not theme:
+                await update.effective_message.reply_text("Please choose one of the displayed colours or enter your own HEX colour.")
+                return STEP_THEME
+            build_data["theme"] = theme
+            build_data.pop("theme_hex", None)
+    await update.effective_message.reply_text(
         "✨ Step 6 of 7: Choose the overall visual direction. This applies across the whole website—not only the cards.",
-        reply_markup=design_style_keyboard()
+        reply_markup=design_style_keyboard(),
     )
     return STEP_STYLE
 
@@ -2786,28 +2796,28 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
     return ConversationHandler.END
 
 async def build_step_style(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chosen = (update.message.text or "").strip().lower()
-    labels = {
-        "✨ minimalist": "minimalist",
-        "✨ luxury": "luxury",
-        "✨ modern": "modern",
-        "✨ corporate": "corporate",
-        "✨ creative": "creative",
-        "✨ futuristic": "futuristic",
-        "✨ elegant": "elegant",
-    }
-    if chosen == "use default motion effects":
-        context.user_data["build_data"]["design_style"] = "modern"
-        context.user_data["build_data"]["animations"] = True
-    elif chosen in labels:
-        context.user_data["build_data"]["design_style"] = labels[chosen]
-        context.user_data["build_data"]["animations"] = True
+    if update.callback_query:
+        await update.callback_query.answer()
+        chosen = (update.callback_query.data or "").rsplit(":", 1)[-1].lower()
+        await update.callback_query.edit_message_text("Design direction selected: " + chosen.title())
+        style = chosen
     else:
-        await update.message.reply_text("Please select one of the seven design styles shown.")
+        chosen = (update.effective_message.text or "").strip().lower()
+        labels = {
+            "✨ minimalist": "minimalist", "✨ luxury": "luxury",
+            "✨ modern": "modern", "✨ corporate": "corporate",
+            "✨ creative": "creative", "✨ futuristic": "futuristic",
+            "✨ elegant": "elegant", "use default motion effects": "modern",
+        }
+        style = labels.get(chosen)
+    if style not in {"minimalist", "luxury", "modern", "corporate", "creative", "futuristic", "elegant"}:
+        await update.effective_message.reply_text("Please select one of the seven design directions.")
         return STEP_STYLE
+    context.user_data["build_data"]["design_style"] = style
+    context.user_data["build_data"]["animations"] = True
     context.user_data["awaiting_asset_kind"] = "logo"
-    await update.message.reply_text(
-        "🖼️ **Brand assets — optional**\n\nUpload your logo first (image/photo), or choose Generate AI logo / Skip logo. After that, you can upload a background image for the whole website, including About and Contact.",
+    await update.effective_message.reply_text(
+        "🖼️ **Brand assets — optional**\\n\\nUpload your logo first (image/photo), or choose Generate AI logo / Skip logo. After that, you can upload a background image for the whole website, including About and Contact.",
         reply_markup=ReplyKeyboardMarkup([["✨ Generate AI logo", "Skip logo"], ["Skip background", "🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True),
         parse_mode="Markdown",
     )
