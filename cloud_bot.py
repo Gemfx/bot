@@ -488,6 +488,17 @@ async def generated_site_image(site_id: str):
         raise HTTPException(status_code=404, detail="Image not found.")
 
 
+@api_app.get("/assets/{site_id}/{asset_name}.jpg")
+async def generated_site_section_image(site_id: str, asset_name: str):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", asset_name):
+        raise HTTPException(status_code=404, detail="Image not found.")
+    try:
+        response = supabase_storage_request("GET", f"sites/{site_id}-{asset_name}.jpg")
+        return Response(content=response.content, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+    except Exception:
+        raise HTTPException(status_code=404, detail="Image not found.")
+
+
 SITE_PAGE_SLUGS = frozenset({"home", "services", "about", "contact"})
 
 
