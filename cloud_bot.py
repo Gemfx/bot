@@ -34,6 +34,7 @@ from telethon.sessions import StringSession
 from website_image_generation import generate_hero_image_data_uri, generate_logo_data_uri, generate_logo_asset
 import social_media_manager as social_manager
 from website_prompt_builder import parse_website_prompt
+from website_design_engine import extract_site_route_manifest, render_blueprint_site_page, render_designed_website, website_quality_audit
 
 load_dotenv()
 
@@ -492,6 +493,9 @@ SITE_PAGE_SLUGS = frozenset({"home", "services", "about", "contact"})
 
 def render_site_page(html_code: str, site_id: str, page_slug: str, canonical_url: str = "") -> str:
     """Render a page-specific view and page-level search metadata."""
+    blueprint_page = render_blueprint_site_page(html_code, site_id, page_slug, canonical_url)
+    if blueprint_page is not None:
+        return blueprint_page
     if page_slug not in SITE_PAGE_SLUGS:
         raise ValueError("Unsupported website page.")
 
@@ -640,12 +644,13 @@ def get_public_site_base_url() -> str:
     return f"https://{parsed.netloc}"
 
 
-def build_site_sitemap(site_id: str, base_url: str) -> str:
+def build_site_sitemap(site_id: str, base_url: str, page_slugs=None) -> str:
     """Build a sitemap for all supported public pages of a generated website."""
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site_id):
         raise HTTPException(status_code=404, detail="Generated Web App not found.")
     origin = base_url.rstrip("/")
-    urls = [f"{origin}/apps/{site_id}" if page == "home" else f"{origin}/apps/{site_id}/{page}" for page in sorted(SITE_PAGE_SLUGS)]
+    slugs = set(page_slugs) if page_slugs else set(SITE_PAGE_SLUGS)
+    urls = [f"{origin}/apps/{site_id}" if page == "home" else f"{origin}/apps/{site_id}/{page}" for page in sorted(slugs)]
     entries = "".join(f"<url><loc>{html_lib.escape(url, quote=True)}</loc></url>" for url in urls)
     return '<?xml version="1.0" encoding="UTF-8"?>' + '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + entries + "</urlset>"
 
@@ -660,11 +665,11 @@ def build_site_robots(site_id: str, base_url: str) -> str:
 
 @api_app.get("/apps/{site_id}/sitemap.xml")
 async def serve_generated_site_sitemap(site_id: str, request: Request):
-    await get_generated_site_html(site_id)
+    html_code = await get_generated_site_html(site_id)
     public_base_url = get_public_site_base_url()
     if not public_base_url:
         raise HTTPException(status_code=503, detail="Public website URL is not configured.")
-    return Response(build_site_sitemap(site_id, public_base_url), media_type="application/xml")
+    return Response(build_site_sitemap(site_id, public_base_url, {p["slug"] for p in (extract_site_route_manifest(html_code) or [])} or None), media_type="application/xml")
 
 
 @api_app.get("/apps/{site_id}/robots.txt")
@@ -695,9 +700,11 @@ async def serve_generated_app(site_id: str, request: Request = None):
 
 @api_app.get("/apps/{site_id}/{page_slug}", response_class=HTMLResponse)
 async def serve_generated_app_page(site_id: str, page_slug: str, request: Request = None):
-    if page_slug not in SITE_PAGE_SLUGS:
-        raise HTTPException(status_code=404, detail="Website page not found.")
     html_code = await get_generated_site_html(site_id)
+    dynamic_pages = extract_site_route_manifest(html_code)
+    allowed_pages = {p["slug"] for p in dynamic_pages} if dynamic_pages else set(SITE_PAGE_SLUGS)
+    if page_slug not in allowed_pages:
+        raise HTTPException(status_code=404, detail="Website page not found.")
     public_base_url = get_public_site_base_url()
     canonical_url = (f"{public_base_url}/apps/{site_id}" if page_slug == "home" else f"{public_base_url}/apps/{site_id}/{page_slug}") if public_base_url else ""
     return generated_site_response(render_site_page(html_code, site_id, page_slug, canonical_url))
