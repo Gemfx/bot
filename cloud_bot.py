@@ -1991,7 +1991,12 @@ async def build_step_prompt_review(update: Update, context: ContextTypes.DEFAULT
         if not isinstance(build_data, dict) or not build_data.get("title") or not build_data.get("desc"):
             await update.message.reply_text("Your website plan is missing required details. Please paste the prompt again.")
             return STEP_PROMPT
-        return await publish_built_site(update, context)
+        context.user_data["awaiting_asset_kind"] = "logo"
+        await update.message.reply_text(
+            "🖼️ Before building, upload your logo, choose Generate AI logo, or Skip logo. You can add a full-site background image next.",
+            reply_markup=ReplyKeyboardMarkup([["✨ Generate AI logo", "Skip logo"]], resize_keyboard=True, one_time_keyboard=True),
+        )
+        return STEP_ASSETS
     if choice == "📋 Paste a revised prompt":
         context.user_data["build_data"] = {}
         context.user_data.pop("website_details_intake_done", None)
@@ -2749,6 +2754,97 @@ async def build_step_style(update: Update, context: ContextTypes.DEFAULT_TYPE):
         reply_markup=ReplyKeyboardMarkup([["✨ Generate AI logo", "Skip logo"], ["Skip background", "🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True),
         parse_mode="Markdown",
     )
+    return STEP_ASSETS
+
+
+async def _finish_builder_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.effective_message.reply_text(
+        "Upload a background image for the website (including About and Contact), or choose Skip background / Build website.",
+        reply_markup=ReplyKeyboardMarkup([["Skip background"], ["🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True),
+    )
+    context.user_data["awaiting_asset_kind"] = "background"
+    return STEP_ASSETS
+
+
+async def _save_builder_image(update: Update, context: ContextTypes.DEFAULT_TYPE, telegram_file):
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        await update.effective_message.reply_text("Website assets can only be uploaded by the bot owner.")
+        return ConversationHandler.END
+    if telegram_file.file_size and telegram_file.file_size > 8 * 1024 * 1024:
+        await update.effective_message.reply_text("Please upload an image smaller than 8 MB.")
+        return STEP_ASSETS
+    kind = context.user_data.get("awaiting_asset_kind", "logo")
+    try:
+        raw = await telegram_file.download_as_bytearray()
+        from PIL import Image
+        import io
+        with Image.open(io.BytesIO(bytes(raw))) as source:
+            source.load()
+            if source.width < 64 or source.height < 64:
+                raise ValueError("Image is too small")
+            image = source.copy()
+        image.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
+        output = io.BytesIO()
+        if kind == "logo":
+            image = image.convert("RGBA")
+            image.save(output, format="WEBP", quality=88, method=6)
+            mime = "image/webp"
+        else:
+            image = image.convert("RGB")
+            image.save(output, format="JPEG", quality=82, optimize=True, progressive=True)
+            mime = "image/jpeg"
+        encoded = base64.b64encode(output.getvalue()).decode("ascii")
+        if len(encoded) > 650000:
+            raise ValueError("Image remains too large after compression")
+        context.user_data.setdefault("build_data", {})["logo_image" if kind == "logo" else "background_image"] = f"data:{mime};base64,{encoded}"
+    except Exception as exc:
+        print(f"[!] Website {kind} upload rejected: {type(exc).__name__}")
+        await update.effective_message.reply_text("I couldn't use that image. Please try a JPG, PNG or WEBP image.")
+        return STEP_ASSETS
+
+    if kind == "logo":
+        await update.effective_message.reply_text("✅ Logo uploaded.")
+        return await _finish_builder_assets(update, context)
+    await update.effective_message.reply_text(
+        "✅ Website background uploaded. It will be applied across the site, including About and Contact.",
+        reply_markup=ReplyKeyboardMarkup([["🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True),
+    )
+    context.user_data["awaiting_asset_kind"] = "done"
+    return STEP_ASSETS
+
+
+async def build_step_asset_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    photos = update.effective_message.photo or []
+    if not photos:
+        await update.effective_message.reply_text("Please upload an image.")
+        return STEP_ASSETS
+    return await _save_builder_image(update, context, await photos[-1].get_file())
+
+
+async def build_step_asset_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    document = update.effective_message.document
+    if not document or not (document.mime_type or "").startswith("image/"):
+        await update.effective_message.reply_text("Please upload an image file (JPG, PNG or WEBP).")
+        return STEP_ASSETS
+    return await _save_builder_image(update, context, await document.get_file())
+
+
+async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    choice = (update.effective_message.text or "").strip()
+    build_data = context.user_data.setdefault("build_data", {})
+    if choice == "✨ Generate AI logo":
+        build_data["generate_logo"] = True
+        await update.effective_message.reply_text("✨ AI logo generation selected. I'll create a logo concept using your website name and type.")
+        return await _finish_builder_assets(update, context)
+    if choice == "Skip logo":
+        return await _finish_builder_assets(update, context)
+    if choice == "Skip background":
+        context.user_data["awaiting_asset_kind"] = "done"
+        await update.effective_message.reply_text("No background image selected. Your colour and design system will still apply throughout the site.", reply_markup=ReplyKeyboardMarkup([["🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True))
+        return STEP_ASSETS
+    if choice == "🚀 Build website":
+        return await publish_built_site(update, context)
+    await update.effective_message.reply_text("Upload an image, or choose Generate AI logo, Skip logo, Skip background or Build website.")
     return STEP_ASSETS
 
 
