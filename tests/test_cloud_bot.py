@@ -141,6 +141,22 @@ class GuidedWebsiteInlineFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(context.user_data["build_data"]["desc"], "A sample store description.")
         self.assertIsInstance(message.reply_text.await_args.kwargs["reply_markup"], cloud_bot.InlineKeyboardMarkup)
 
+    async def test_custom_description_accepts_up_to_5000_characters(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        long_description = ("A detailed website brief. " * 150).strip()
+        message = SimpleNamespace(text=long_description, reply_text=AsyncMock())
+        update = SimpleNamespace(callback_query=None, effective_message=message)
+        context = SimpleNamespace(user_data={
+            "build_data": {"type": "store"},
+            "awaiting_custom_desc": True,
+        })
+        result = await cloud_bot.build_step_desc(update, context)
+        self.assertEqual(result, cloud_bot.STEP_ITEMS)
+        self.assertEqual(context.user_data["build_data"]["desc"], long_description)
+        self.assertFalse(context.user_data["awaiting_custom_desc"])
+
 
 class MiniAppSafetyTests(unittest.TestCase):
     def test_telegram_token_uses_canonical_environment_name(self):

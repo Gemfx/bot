@@ -101,7 +101,7 @@ def parse_website_prompt(prompt: str) -> dict:
         "Do not merely classify it into a generic template. Identify the actual purpose, audience, "
         "pages, page sections, content, user journeys and functionality implied by the brief. "
         "Suggest sensible missing elements, but label them as recommendations and never invent facts. "
-        "Return keys: title (string <=100), desc (<=500), type (one of store, crypto, booking, "
+        "Return keys: title (string <=100), desc (<=5000), type (one of store, crypto, booking, "
         "portfolio, agency, restaurant, real_estate, education, events, saas, fitness, blog, custom), "
         "custom_type (string), audience (string), primary_goal (string), "
         "pages (array of objects {name,purpose,sections[]} with 2-20 relevant pages), "
@@ -165,7 +165,7 @@ def parse_website_prompt(prompt: str) -> dict:
         pages = [{"name": "Home", "purpose": "Introduce the website and its main goal.", "sections": []}]
     return {
         "title": _clean_text(data.get("title"), 100, "My Website") or "My Website",
-        "desc": _clean_text(data.get("desc"), 500, "A website built around your idea.") or "A website built around your idea.",
+        "desc": _clean_text(data.get("desc"), 5000, "A website built around your idea.") or "A website built around your idea.",
         "type": app_type,
         "custom_type": _clean_text(data.get("custom_type"), 80, "Custom Website"),
         "audience": _clean_text(data.get("audience"), 240),
