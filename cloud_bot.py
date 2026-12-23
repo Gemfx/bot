@@ -2891,17 +2891,10 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
     try:
         site_id = f"app_{uuid.uuid4().hex[:8]}"
         if build_data.get("generate_logo") and not build_data.get("logo_image"):
-            generated_logo = await asyncio.to_thread(
-                generate_logo_data_uri,
-                build_data.get("title", "Business website"),
-                build_data.get("desc", ""),
-                build_data.get("type", "custom"),
-                build_data.get("design_style", "modern"),
+            await status_msg.edit_text(
+                "❌ No logo image was generated. Return to the asset step, complete AI Logo Studio and select a real logo, or choose Skip logo."
             )
-            if generated_logo:
-                build_data["logo_image"] = generated_logo
-            else:
-                print("[!] AI logo was unavailable; continuing without a generated logo.")
+            return ConversationHandler.END
         generated_image = await asyncio.to_thread(
             generate_hero_image_data_uri,
             build_data.get("title", "Business website"),
