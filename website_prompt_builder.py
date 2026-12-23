@@ -105,8 +105,8 @@ def parse_website_prompt(prompt: str) -> dict:
     prompt = str(prompt or "").strip()
     if len(prompt) < 20:
         raise ValueError("Please paste a more detailed website prompt (at least 20 characters).")
-    if len(prompt) > 30000:
-        raise ValueError("The combined prompt and your additional About/Contact notes are too long. Please keep the combined text at or under 30,000 characters.")
+    if len(prompt) > 50000:
+        raise ValueError("The combined prompt and your additional About/Contact notes are too long. Please keep the combined text at or under 50,000 characters.")
 
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
@@ -150,7 +150,7 @@ def parse_website_prompt(prompt: str) -> dict:
         "missing, ask for it and keep the dependent control out of the finished UI until it is supplied. "
         "For an existing website, preserve its working functionality and supplied assets; never alter a user-provided "
         "photo unless explicitly asked. Suggest sensible missing elements, but label them as recommendations and never invent facts. "
-        "Return keys: title (string <=100), desc (<=15000), type (one of store, crypto, booking, "
+        "Return keys: title (string <=100), desc (<=50000), type (one of store, crypto, booking, "
         "portfolio, agency, restaurant, real_estate, education, events, saas, fitness, blog, custom), "
         "custom_type (string), audience (string), primary_goal (string), "
         "pages (array of objects {name,purpose,sections[]} with 2-20 relevant pages), "
@@ -219,7 +219,7 @@ def parse_website_prompt(prompt: str) -> dict:
         pages = [{"name": "Home", "purpose": "Introduce the website and its main goal.", "sections": []}]
     return {
         "title": _clean_text(data.get("title"), 100, "My Website") or "My Website",
-        "desc": _clean_text(data.get("desc"), 15000, "A website built around your idea.") or "A website built around your idea.",
+        "desc": _clean_text(data.get("desc"), 50000, "A website built around your idea.") or "A website built around your idea.",
         "type": app_type,
         "custom_type": _clean_text(data.get("custom_type"), 80, "Custom Website"),
         "audience": _clean_text(data.get("audience"), 240),
@@ -227,8 +227,8 @@ def parse_website_prompt(prompt: str) -> dict:
         "pages": pages,
         "features": features,
         "navigation": navigation,
-        "items": _clean_string_list(data.get("items"), 200, 15000),
-        "content_requirements": _clean_string_list(data.get("content_requirements"), 40, 15000),
+        "items": _clean_string_list(data.get("items"), 200, 50000),
+        "content_requirements": _clean_string_list(data.get("content_requirements"), 40, 50000),
         "assets_needed": _clean_string_list(data.get("assets_needed"), 30, 140),
         "user_flows": _clean_string_list(data.get("user_flows"), 20, 240),
         "interaction_map": _clean_action_records(data.get("interaction_map"), [("element", 100), ("action", 180), ("destination_or_result", 180), ("implementation", 240), ("status", 40)], 60),
@@ -236,8 +236,8 @@ def parse_website_prompt(prompt: str) -> dict:
         "theme": "custom" if theme_hex else theme,
         "theme_hex": theme_hex,
         "design_style": style,
-        "design_direction": _clean_text(data.get("design_direction"), 15000),
-        "about_text": _clean_text(data.get("about_text"), 15000),
+        "design_direction": _clean_text(data.get("design_direction"), 50000),
+        "about_text": _clean_text(data.get("about_text"), 50000),
         "contact_details": {
             "email": _clean_text((data.get("contact_details") or {}).get("email"), 160) if isinstance(data.get("contact_details"), dict) else "",
             "phone": _clean_text((data.get("contact_details") or {}).get("phone"), 60) if isinstance(data.get("contact_details"), dict) else "",
