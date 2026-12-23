@@ -2754,7 +2754,7 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
     values = [value.strip() for value in chosen.split(",") if value.strip()]
     selected = context.user_data.setdefault("item_selected", [])
     if any(len(value) > 15000 for value in values) or len(set(selected).union(values)) > 200:
-        await update.message.reply_text("Each entry can contain up to 15,000 characters, with no more than 60 entries in total.")
+        await update.message.reply_text("Each entry can contain up to 15,000 characters, with no more than 200 entries in total.")
         return STEP_ITEMS
     for value in values:
         if value not in selected:
