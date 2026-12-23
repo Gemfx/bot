@@ -923,7 +923,7 @@ def render_interactive_webapp(data: dict) -> str:
     if not isinstance(raw_items, list):
         raw_items = []
     theme = data.get("theme", "emerald")
-    if not isinstance(theme, str) or theme not in THEME_PALETTES:
+    if not isinstance(theme, str) or (theme not in THEME_PALETTES and theme != "custom"):
         theme = "emerald"
     palette = THEME_PALETTES.get(theme, THEME_PALETTES["emerald"])
     accent = str(data.get("theme_hex") or palette["hex"])
@@ -1138,7 +1138,7 @@ button,a{{font:inherit}}a{{color:inherit;text-decoration:none}}button{{cursor:po
 .announcement{{background:#17201d;color:#fff;text-align:center;padding:10px 16px;font-size:11px;letter-spacing:1.6px;text-transform:uppercase}}
 header{{background:#ffffffed;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:4;backdrop-filter:blur(14px)}}
 .nav{{max-width:1160px;margin:auto;padding:17px 24px;display:flex;align-items:center;justify-content:space-between;gap:20px;position:relative}}.mobile-menu-toggle{{display:none;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;padding:9px 12px;font:inherit;font-weight:750;cursor:pointer}}
-.brand{{font-size:20px;font-weight:850;letter-spacing:-.7px;display:inline-flex;align-items:center;gap:10px}}.brand-mark{{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--accent);margin-right:0}}.brand-logo{{width:auto;height:42px;max-width:150px;object-fit:contain;display:block}}
+.brand{{font-size:20px;font-weight:850;letter-spacing:-.7px;display:inline-flex;align-items:center;gap:10px}}.brand-mark{{display:inline-block;width:9px;height:9px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent-secondary),var(--accent-tertiary));margin-right:0}}.brand-logo{{width:auto;height:42px;max-width:150px;object-fit:contain;display:block}}
 .navlinks{{display:flex;gap:25px;font-size:12px;font-weight:700;color:#59635e}}.navlinks a:hover{{color:var(--accent)}}
 .nav-cta,.primary{{border:0;background:linear-gradient(110deg,var(--accent),var(--accent-secondary),var(--accent-tertiary));color:#fff;padding:12px 18px;border-radius:999px;font-weight:800;font-size:12px;box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 22%,transparent)}}
 .hero{{max-width:1160px;margin:auto;padding:76px 24px 58px;display:grid;grid-template-columns:1.05fr .95fr;gap:42px;align-items:center}}
@@ -1358,7 +1358,7 @@ body[data-design-style="futuristic"] .secondary{{background:#14233a;color:#edf5f
 body[data-design-style="futuristic"] .announcement,body[data-design-style="futuristic"] footer{{background:#070d18}}
 body[data-design-style="elegant"]{{--radius-card:18px;--shadow-soft:0 18px 50px #17201d10}}
 body[data-design-style="elegant"] h1,body[data-design-style="elegant"] h2{{font-family:Georgia,"Times New Roman",serif;font-weight:500}}
-.hero-art{{background-image:linear-gradient(145deg,color-mix(in srgb,var(--accent) 22%,transparent),transparent),var(--site-background-image)}}
+.hero-art{{background-image:linear-gradient(115deg,color-mix(in srgb,var(--accent) 24%,transparent),color-mix(in srgb,var(--accent-secondary) 18%,transparent) 52%,color-mix(in srgb,var(--accent-tertiary) 22%,transparent)),var(--site-background-image)}}
 .about-inner,footer{{background-image:linear-gradient(115deg,#17201ded,#17201d9c),var(--site-background-image)}}
 @media(prefers-reduced-motion:reduce){{*,*::before,*::after{{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}}}
 
@@ -2824,14 +2824,16 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return STEP_THEME
         build_data["theme"] = action
         build_data.pop("theme_hex", None)
+        build_data.pop("theme_colours", None)
+        context.user_data["awaiting_custom_colour_name"] = False
     else:
         chosen = (update.effective_message.text or "").strip()
         if context.user_data.get("awaiting_custom_colour_name"):
-            colour_names = [part.strip() for part in chosen.split(",") if part.strip()]
-            colour_hexes = [resolve_colour_name(name) for name in colour_names]
+            colour_names = [part.strip() for part in re.split(r",|;|\s+and\s+", chosen, flags=re.IGNORECASE) if part.strip()]
+            colour_hexes = [name.upper() if re.fullmatch(r"#[0-9a-fA-F]{6}", name) else resolve_colour_name(name) for name in colour_names]
             if not colour_names or len(colour_names) > 3 or any(not colour for colour in colour_hexes):
                 await update.effective_message.reply_text(
-                    "I couldn't identify all those colours. Enter up to 3 recognised colour names separated by commas, for example: navy blue, electric purple, white."
+                    "I couldn't identify all those colours. Enter up to 3 colour names or HEX codes, separated by commas or 'and'. Example: navy blue, electric purple and white."
                 )
                 return STEP_THEME
             build_data["theme_hex"] = colour_hexes[0]
@@ -2845,6 +2847,7 @@ async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return STEP_THEME
             build_data["theme"] = theme
             build_data.pop("theme_hex", None)
+            build_data.pop("theme_colours", None)
     await update.effective_message.reply_text(
         "✨ Step 6 of 7: Choose the overall visual direction. This applies across the whole website—not only the cards.",
         reply_markup=design_style_keyboard(),
