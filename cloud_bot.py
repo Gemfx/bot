@@ -2902,36 +2902,44 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 "❌ No logo image was generated. Return to the asset step, complete AI Logo Studio and select a real logo, or choose Skip logo."
             )
             return ConversationHandler.END
-        generated_image = await asyncio.to_thread(
-            generate_hero_image_data_uri,
-            build_data.get("title", "Business website"),
-            build_data.get("desc", ""),
-            build_data.get("type", "custom"),
-            build_data.get("design_style", "modern"),
-        )
-        if generated_image:
-            try:
-                image_bytes = base64.b64decode(generated_image.split(",", 1)[1], validate=True)
-                await asyncio.to_thread(
-                    supabase_storage_request,
-                    "POST", f"sites/{site_id}.jpg",
-                    data=image_bytes,
-                    headers={"Content-Type": "image/jpeg", "x-upsert": "true"},
-                )
-                saved_image = await asyncio.to_thread(supabase_storage_request, "GET", f"sites/{site_id}.jpg")
-                if saved_image.content != image_bytes:
-                    raise RuntimeError("Generated website image could not be verified in cloud storage.")
-                asset_base_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
-                parsed_asset_base = urlparse(asset_base_url)
-                if parsed_asset_base.scheme != "https" or not parsed_asset_base.hostname:
-                    raise RuntimeError("A public HTTPS service URL is unavailable for generated images.")
-                build_data["images"] = [f"{asset_base_url}/assets/{site_id}.jpg"]
-            except Exception as image_error:
-                # Remove a partially uploaded image before continuing with category fallback.
-                await asyncio.to_thread(cleanup_site_image, site_id)
-                build_data.pop("images", None)
-                print(f"[!] Generated website image could not be published; using category fallback: {type(image_error).__name__}")
-        html_code = render_interactive_webapp(build_data)
+        # Never overwrite owner-supplied images or backgrounds with an automatically generated hero.
+        image_warnings = []
+        if not build_data.get("images") and not build_data.get("background_image"):
+            generated_image = await asyncio.to_thread(
+                generate_hero_image_data_uri,
+                build_data.get("title", "Business website"),
+                build_data.get("desc", ""),
+                build_data.get("type", "custom"),
+                build_data.get("design_style", "modern"),
+            )
+            if generated_image:
+                try:
+                    image_bytes = base64.b64decode(generated_image.split(",", 1)[1], validate=True)
+                    await asyncio.to_thread(
+                        supabase_storage_request,
+                        "POST", f"sites/{site_id}.jpg",
+                        data=image_bytes,
+                        headers={"Content-Type": "image/jpeg", "x-upsert": "true"},
+                    )
+                    saved_image = await asyncio.to_thread(supabase_storage_request, "GET", f"sites/{site_id}.jpg")
+                    if saved_image.content != image_bytes:
+                        raise RuntimeError("Generated website image could not be verified in cloud storage.")
+                    asset_base_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+                    parsed_asset_base = urlparse(asset_base_url)
+                    if parsed_asset_base.scheme != "https" or not parsed_asset_base.hostname:
+                        raise RuntimeError("A public HTTPS service URL is unavailable for generated images.")
+                    build_data["images"] = [f"{asset_base_url}/assets/{site_id}.jpg"]
+                except Exception as image_error:
+                    await asyncio.to_thread(cleanup_site_image, site_id)
+                    image_warnings.append("The AI hero image could not be published; no unrelated stock image was substituted.")
+                    print(f"[!] Generated website image could not be published: {type(image_error).__name__}")
+            else:
+                image_warnings.append("No AI hero image was generated. Add a suitable brand image or configure Gemini image generation.")
+        html_code = render_designed_website(build_data)
+        quality_report = website_quality_audit(html_code, build_data)
+        if not quality_report["passed"]:
+            raise RuntimeError("Pre-publish website quality checks failed: " + "; ".join(quality_report["issues"][:5]))
+        image_warnings.extend(quality_report.get("warnings", []))
         await asyncio.to_thread(upload_site_to_supabase, site_id, html_code)
         await asyncio.to_thread(write_site_file_atomic, site_id, html_code)
         projects = load_saved_projects()
