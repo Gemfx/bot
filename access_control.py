@@ -56,10 +56,35 @@ def _raise_storage_error(response, operation):
     )
 
 
+def _is_missing_object(response):
+    """Recognize missing Storage objects across Supabase response variants.
+
+    Supabase Storage may report a missing object as HTTP 400 with a NoSuchKey
+    payload instead of HTTP 404. Only that explicit missing-key response is
+    treated as an empty store; all other errors still fail closed.
+    """
+    if getattr(response, "status_code", None) == 404:
+        return True
+    if getattr(response, "status_code", None) != 400:
+        return False
+    try:
+        payload = response.json()
+    except (ValueError, AttributeError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    code = str(payload.get("code", "")).lower()
+    error = str(payload.get("error", "")).lower()
+    message = str(payload.get("message", "")).lower()
+    return code == "nosuchkey" or (
+        error == "not_found" and "object not found" in message
+    )
+
+
 def _read():
     url, headers = _storage_config()
     response = requests.get(url, headers=headers, timeout=_TIMEOUT)
-    if response.status_code == 404:
+    if _is_missing_object(response):
         return {"version": 1, "users": {}}
     _raise_storage_error(response, "read")
     try:

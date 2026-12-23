@@ -19,8 +19,16 @@ class AccessControlStoreTests(unittest.TestCase):
     @patch("access_control.requests.post")
     @patch("access_control.requests.get")
     def test_new_request_persists_pending_record(self, get, post):
-        get.return_value.status_code = 404
-        get.return_value.json.return_value = {}
+        # Supabase Storage can return HTTP 400 + NoSuchKey for an absent object.
+        get.return_value.status_code = 400
+        get.return_value.json.return_value = {
+            "statusCode": "404", "error": "not_found",
+            "message": "Object not found", "code": "NoSuchKey",
+        }
+        get.return_value.text = (
+            '{"statusCode":"404","error":"not_found",'
+            '"message":"Object not found","code":"NoSuchKey"}'
+        )
         post.return_value.raise_for_status.return_value = None
         record, created = access_control.request_access(
             "telegram", 123, "Test User", "testuser"
