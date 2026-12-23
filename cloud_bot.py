@@ -20,6 +20,7 @@ from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, Response
 from telegram import Update, BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.ext import (
     ApplicationBuilder,
+    ApplicationHandlerStop,
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
@@ -33,6 +34,7 @@ from telethon import TelegramClient
 from telethon.sessions import StringSession
 from website_image_generation import generate_hero_image_data_uri, generate_logo_data_uri, generate_logo_asset
 import social_media_manager as social_manager
+import access_control
 from website_prompt_builder import parse_website_prompt
 from website_design_engine import extract_site_route_manifest, render_blueprint_site_page, render_designed_website, website_quality_audit
 
@@ -74,6 +76,133 @@ if os.getenv("TELEGRAM_OWNER_ID", "").strip():
 
 def is_telegram_owner(user_id) -> bool:
     return bool(user_id is not None and TELEGRAM_OWNER_IDS and str(user_id) in TELEGRAM_OWNER_IDS)
+
+async def is_telegram_user_allowed(user_id) -> bool:
+    if is_telegram_owner(user_id):
+        return True
+    if user_id is None:
+        return False
+    try:
+        return await asyncio.to_thread(access_control.is_approved, "telegram", user_id)
+    except Exception as exc:
+        print(f"[!] Telegram user access lookup failed closed: {exc}")
+        return False
+
+async def access_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Block every unapproved Telegram interaction before feature handlers run."""
+    user = update.effective_user
+    if not user or is_telegram_owner(user.id):
+        return
+    message = update.effective_message
+    text = (message.text or "").strip() if message else ""
+    is_start_command = bool(text and text.split(maxsplit=1)[0].split("@", 1)[0].lower() == "/start")
+    if is_start_command:
+        try:
+            record, created = await asyncio.to_thread(
+                access_control.request_access, "telegram", user.id,
+                user.full_name, user.username or ""
+            )
+            if record.get("status") == "approved":
+                await message.reply_text("Your access is already approved. Send /help to get started.")
+            else:
+                await message.reply_text("🔐 Your access request is pending owner approval. I'll let you know when it is approved.")
+                if created:
+                    keyboard = InlineKeyboardMarkup([[
+                        InlineKeyboardButton("Approve", callback_data=f"access:approve:{record['request_id']}"),
+                        InlineKeyboardButton("Reject", callback_data=f"access:reject:{record['request_id']}"),
+                    ]])
+                    notice = (
+                        "🔔 NEW BOT ACCESS REQUEST\\n"
+                        f"Name: {user.full_name}\\nUsername: @{user.username or 'not set'}\\n"
+                        f"Telegram ID: {user.id}\\nRequest: {record['request_id']}"
+                    )
+                    for owner_id in TELEGRAM_OWNER_IDS:
+                        try:
+                            await context.bot.send_message(chat_id=int(owner_id), text=notice, reply_markup=keyboard)
+                        except Exception as exc:
+                            print(f"[!] Access request notification failed for Telegram owner {owner_id}: {exc}")
+        except Exception as exc:
+            print(f"[!] Telegram access request could not be saved: {exc}")
+            await message.reply_text("Access requests are temporarily unavailable. Please try again later.")
+        raise ApplicationHandlerStop
+    try:
+        record = await asyncio.to_thread(access_control.get_access, "telegram", user.id)
+    except Exception as exc:
+        print(f"[!] Telegram access check failed closed: {exc}")
+        if message:
+            await message.reply_text("Access verification is temporarily unavailable. Please try again later.")
+        elif update.callback_query:
+            await update.callback_query.answer("Access verification unavailable.", show_alert=True)
+        raise ApplicationHandlerStop
+    if record.get("status") != "approved":
+        if message:
+            await message.reply_text("🔒 This bot is invite-only. Send /start to request access.")
+        elif update.callback_query:
+            await update.callback_query.answer("Access pending approval.", show_alert=True)
+        raise ApplicationHandlerStop
+
+
+async def access_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id if update.effective_user else None
+    if not is_telegram_owner(user_id):
+        return await update.effective_message.reply_text("Owner-only command.")
+    try:
+        pending = await asyncio.to_thread(access_control.list_pending)
+    except Exception as exc:
+        print(f"[!] Could not list access requests: {exc}")
+        return await update.effective_message.reply_text("Access store unavailable. Check Supabase Storage configuration.")
+    if not pending:
+        return await update.effective_message.reply_text("There are no pending access requests.")
+    lines = ["PENDING ACCESS REQUESTS"]
+    for item in pending[:30]:
+        lines.append(f"• {item.get('request_id')} | {item.get('platform')} | {item.get('display_name') or 'User'} | ID: {item.get('user_id')}")
+    await update.effective_message.reply_text("\\n".join(lines))
+
+
+async def access_decision_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        await query.answer("Owner-only action.", show_alert=True)
+        return
+    parts = (query.data or "").split(":")
+    if len(parts) != 3 or parts[1] not in ("approve", "reject"):
+        await query.answer("Invalid request.")
+        return
+    decision = "approved" if parts[1] == "approve" else "rejected"
+    try:
+        record = await asyncio.to_thread(access_control.decide_access, parts[2], decision, query.from_user.id)
+    except Exception as exc:
+        print(f"[!] Access decision could not be saved: {exc}")
+        await query.answer("Access store unavailable.", show_alert=True)
+        return
+    if not record:
+        await query.answer("Request not found or already handled.", show_alert=True)
+        return
+    await query.answer(f"User {decision}.")
+    await query.edit_message_text(
+        f"Access {decision}: {record.get('display_name') or 'User'} "
+        f"({record.get('platform')} ID {record.get('user_id')})."
+    )
+    if record.get("platform") == "telegram" and tg_app_global:
+        try:
+            await tg_app_global.bot.send_message(
+                chat_id=int(record["user_id"]),
+                text=("✅ Your access has been approved. Send /help to explore the bot."
+                      if decision == "approved" else
+                      "Your access request was not approved. Contact the bot owner if you think this is a mistake.")
+            )
+        except Exception as exc:
+            print(f"[!] Could not notify Telegram user about access decision: {exc}")
+    elif record.get("platform") == "discord" and discord_bot_global:
+        try:
+            target = await discord_bot_global.fetch_user(int(record["user_id"]))
+            await target.send(
+                "✅ Your access has been approved. You can now use the bot."
+                if decision == "approved" else
+                "Your access request was not approved. Contact the bot owner if you think this is a mistake."
+            )
+        except Exception as exc:
+            print(f"[!] Could not notify Discord user about access decision: {exc}")
 
 try:
     TELEGRAM_API_ID = int(os.getenv("TELEGRAM_API_ID", "0").strip() or "0")
@@ -315,6 +444,10 @@ async def lifespan(app: FastAPI):
             fallbacks=[CommandHandler(["cancel", "CANCEL"], build_cancel)],
         )
 
+        # Run the access gate before all feature handlers; owner accounts pass through.
+        tg_app_global.add_handler(MessageHandler(filters.ALL, access_gate), group=-1)
+        tg_app_global.add_handler(CommandHandler("access", access_list))
+        tg_app_global.add_handler(CallbackQueryHandler(access_decision_callback, pattern=r"^access:"))
         tg_app_global.add_handler(build_conv)
         # Keep /cancel available even if the conversation state is missing or stale.
         tg_app_global.add_handler(CommandHandler(["cancel", "CANCEL"], build_cancel))
@@ -1634,7 +1767,7 @@ async def tg_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
     pending = context.user_data.get('pending_site_edit')
     if not pending or not update.message: return
     user_id = update.effective_user.id if update.effective_user else None
-    if not is_telegram_owner(user_id):
+    if not await is_telegram_user_allowed(user_id):
         context.user_data.pop('pending_site_edit', None); return
     value = update.message.text.strip(); field = pending.get('field')
     if field == 'title' and value and len(value) <= 100: pass
@@ -1686,7 +1819,7 @@ async def tg_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def tg_edit_preview_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     user_id = query.from_user.id if query and query.from_user else None
-    if not is_telegram_owner(user_id):
+    if not await is_telegram_user_allowed(user_id):
         await query.answer('Not authorized.', show_alert=True); return
     parts = query.data.split(':')
     if len(parts) != 3 or parts[1] not in ('save', 'discard'):
@@ -1758,7 +1891,7 @@ async def tg_edit_preview_callback(update: Update, context: ContextTypes.DEFAULT
 async def tg_edit_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     user_id = query.from_user.id if query and query.from_user else None
-    if not is_telegram_owner(user_id):
+    if not await is_telegram_user_allowed(user_id):
         await query.answer('Not authorized.', show_alert=True); return
     await query.answer()
     parts = query.data.split(':')
@@ -1787,7 +1920,7 @@ async def tg_edit_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id if update.effective_user else None
-    if not is_telegram_owner(user_id):
+    if not await is_telegram_user_allowed(user_id):
         await update.effective_message.reply_text("This command is available to the bot owner only.")
         return
     args = context.args or []
@@ -1855,7 +1988,7 @@ async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def tg_myapps(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id if update.effective_user else None
-    if not is_telegram_owner(user_id):
+    if not await is_telegram_user_allowed(user_id):
         await update.effective_message.reply_text("This command is available to the bot owner only.")
         return
     projects = [p for p in load_saved_projects() if str(p.get('user_id')) == str(user_id)]
@@ -1874,7 +2007,7 @@ async def tg_myapps(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def tg_app_dashboard_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     user_id = update.effective_user.id if update.effective_user else None
-    if not is_telegram_owner(user_id):
+    if not await is_telegram_user_allowed(user_id):
         await query.answer('Not authorized.', show_alert=True); return
     await query.answer()
     parts = (query.data or '').split(':')
@@ -1910,7 +2043,7 @@ async def tg_app_dashboard_callback(update: Update, context: ContextTypes.DEFAUL
             await query.edit_message_text('Deletion failed. Your saved Mini-App has been kept.')
 
 async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+    if not await is_telegram_user_allowed(update.effective_user.id if update.effective_user else None):
         await update.effective_message.reply_text("The Mini-App Builder is available to the bot owner only.")
         return ConversationHandler.END
 
@@ -2044,7 +2177,7 @@ async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_
 
 
 async def build_step_prompt_details(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+    if not await is_telegram_user_allowed(update.effective_user.id if update.effective_user else None):
         await update.effective_message.reply_text("The prompt-based Website Builder is available to the bot owner only.")
         return ConversationHandler.END
     owner_notes = (update.effective_message.text or "").strip()
@@ -2064,14 +2197,14 @@ async def build_step_prompt_details(update: Update, context: ContextTypes.DEFAUL
 
 
 async def build_step_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+    if not await is_telegram_user_allowed(update.effective_user.id if update.effective_user else None):
         await update.effective_message.reply_text("The prompt-based Website Builder is available to the bot owner only.")
         return ConversationHandler.END
     return await _process_website_prompt(update, context, update.message.text or "")
 
 
 async def build_step_prompt_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+    if not await is_telegram_user_allowed(update.effective_user.id if update.effective_user else None):
         await update.effective_message.reply_text("The prompt-based Website Builder is available to the bot owner only.")
         return ConversationHandler.END
     document = update.message.document
@@ -2093,7 +2226,7 @@ async def build_step_prompt_document(update: Update, context: ContextTypes.DEFAU
 
 
 async def build_step_prompt_review(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+    if not await is_telegram_user_allowed(update.effective_user.id if update.effective_user else None):
         await update.effective_message.reply_text("The prompt-based Website Builder is available to the bot owner only.")
         return ConversationHandler.END
     choice = (update.message.text or "").strip()
@@ -3084,7 +3217,7 @@ async def build_step_style(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def build_step_guided_details(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+    if not await is_telegram_user_allowed(update.effective_user.id if update.effective_user else None):
         await update.effective_message.reply_text("Website content intake is available to the bot owner only.")
         return ConversationHandler.END
     notes = (update.effective_message.text or "").strip()
@@ -3144,7 +3277,7 @@ async def _finish_builder_assets(update: Update, context: ContextTypes.DEFAULT_T
 
 
 async def _save_builder_image(update: Update, context: ContextTypes.DEFAULT_TYPE, telegram_file):
-    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+    if not await is_telegram_user_allowed(update.effective_user.id if update.effective_user else None):
         await update.effective_message.reply_text("Website assets can only be uploaded by the bot owner.")
         return ConversationHandler.END
     if telegram_file.file_size and telegram_file.file_size > 8 * 1024 * 1024:

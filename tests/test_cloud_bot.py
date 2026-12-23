@@ -45,7 +45,7 @@ class TelegramOwnerCommandAccessTests(unittest.IsolatedAsyncioTestCase):
             effective_message=message,
         )
         context = SimpleNamespace(user_data={})
-        with patch.object(cloud_bot, "is_telegram_owner", return_value=False):
+        with patch.object(cloud_bot, "is_telegram_user_allowed", return_value=False):
             result = await cloud_bot.build_start(update, context)
         self.assertEqual(result, cloud_bot.ConversationHandler.END)
         message.reply_text.assert_awaited_once()
@@ -94,7 +94,7 @@ class GuidedWebsiteDetailsTests(unittest.IsolatedAsyncioTestCase):
             effective_message=message,
         )
         context = SimpleNamespace(user_data={"build_data": {"title": "Example Studio"}})
-        with patch.object(cloud_bot, "is_telegram_owner", return_value=True):
+        with patch.object(cloud_bot, "is_telegram_user_allowed", return_value=True):
             result = await cloud_bot.build_step_guided_details(update, context)
         self.assertEqual(result, cloud_bot.STEP_ASSETS)
         self.assertEqual(context.user_data["build_data"]["about_text"], "We design thoughtful spaces.")
