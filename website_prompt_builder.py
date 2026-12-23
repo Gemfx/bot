@@ -106,7 +106,7 @@ def parse_website_prompt(prompt: str) -> dict:
         "custom_type (string), audience (string), primary_goal (string), "
         "pages (array of objects {name,purpose,sections[]} with 2-20 relevant pages), "
         "features (array of objects {name,details,kind}; kind is feature, form, integration, admin, or content), "
-        "items (array of up to 60 relevant products/services/projects/topics), "
+        "items (array of up to 200 relevant products/services/projects/topics), "
         "content_requirements (array of content the owner must provide), "
         "assets_needed (array of useful uploads such as logo, photos, CV, certificates, documents), "
         "user_flows (array of short end-to-end user journeys), "
@@ -173,7 +173,7 @@ def parse_website_prompt(prompt: str) -> dict:
         "pages": pages,
         "features": features,
         "navigation": navigation,
-        "items": _clean_string_list(data.get("items"), 60, 15000),
+        "items": _clean_string_list(data.get("items"), 200, 15000),
         "content_requirements": _clean_string_list(data.get("content_requirements"), 40, 15000),
         "assets_needed": _clean_string_list(data.get("assets_needed"), 30, 140),
         "user_flows": _clean_string_list(data.get("user_flows"), 20, 240),
