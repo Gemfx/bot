@@ -267,3 +267,63 @@ def website_quality_audit(html_code: str, data: dict) -> dict:
     if data.get("forms_requested") and not _safe_contact_links(data.get("contact_details")):
         warnings.append("A requested form has no verified submission destination. Do not present a fake success state; provide a real endpoint before enabling submission.")
     return {"passed": not issues, "issues": issues, "warnings": warnings}
+
+
+def extract_site_route_manifest(html_code: str):
+    match = re.search(
+        r"<script\s+type=[\"']application/json[\"']\s+id=[\"']site-route-manifest[\"']>(.*?)</script>",
+        html_code or "", flags=re.IGNORECASE | re.DOTALL,
+    )
+    if not match:
+        return None
+    try:
+        records = json.loads(match.group(1))
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(records, list):
+        return None
+    cleaned = []
+    for record in records[:20]:
+        if not isinstance(record, dict):
+            continue
+        slug = str(record.get("slug", "")).strip()
+        name = str(record.get("name", "")).strip()
+        purpose = str(record.get("purpose", "")).strip()
+        if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug) and name:
+            cleaned.append({"slug": slug, "name": name[:70], "purpose": purpose[:300]})
+    return cleaned or None
+
+
+def render_blueprint_site_page(html_code: str, site_id: str, page_slug: str, canonical_url: str = ""):
+    manifest = extract_site_route_manifest(html_code)
+    if not manifest:
+        return None
+    page = next((item for item in manifest if item["slug"] == page_slug), None)
+    if not page:
+        raise ValueError("Website page not found.")
+    html_code = html_code.replace("__SITE_ID__", site_id)
+    title_match = re.search(r"<title>(.*?)</title>", html_code, flags=re.IGNORECASE | re.DOTALL)
+    site_title = html.unescape(title_match.group(1)).strip() if title_match else "Website"
+    page_title = site_title if page_slug == "home" else f'{page["name"]} | {site_title}'
+    page_description = page["purpose"] or f'Explore {page["name"].lower()} at {site_title}.'
+    escaped_title = html.escape(page_title[:160], quote=True)
+    escaped_description = html.escape(page_description[:300], quote=True)
+    html_code = re.sub(r"<title>.*?</title>", f"<title>{escaped_title}</title>", html_code, count=1, flags=re.IGNORECASE | re.DOTALL)
+    html_code = re.sub(
+        r"<meta\s+name=[\"']description[\"']\s+content=[\"'].*?[\"']\s*/?>",
+        f'<meta name="description" content="{escaped_description}">',
+        html_code, count=1, flags=re.IGNORECASE | re.DOTALL,
+    )
+    page_css = (
+        f'body[data-current-page] .site-page{{display:none}}'
+        f'body[data-current-page="{page_slug}"] .site-page[data-page-slug="{page_slug}"]{{display:block}}'
+    )
+    html_code = html_code.replace("</style>", page_css + "</style>", 1)
+    html_code = re.sub(
+        r"<body(?=[\s>])",
+        f'<body data-site-id="{site_id}" data-current-page="{page_slug}" ',
+        html_code, count=1, flags=re.IGNORECASE,
+    )
+    canonical = f'<link rel="canonical" href="{html.escape(canonical_url, quote=True)}">' if canonical_url else ""
+    seo = canonical + f'<meta property="og:title" content="{escaped_title}"><meta property="og:description" content="{escaped_description}">'
+    return re.sub(r"</head>", seo + "</head>", html_code, count=1, flags=re.IGNORECASE)
