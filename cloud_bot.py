@@ -298,7 +298,7 @@ async def lifespan(app: FastAPI):
         build_conv = ConversationHandler(
             entry_points=[CommandHandler(["build", "BUILD"], build_start)],
             states={
-                STEP_TYPE:  [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_type)],
+                STEP_TYPE:  [CallbackQueryHandler(build_step_type, pattern=r"^builder:type:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_type)],
                 STEP_TITLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_title)],
                 STEP_DESC:  [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_desc)],
                 STEP_ITEMS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
@@ -1834,21 +1834,29 @@ async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["build_data"] = {}
     context.user_data.pop("website_details_intake_done", None)
     context.user_data.pop("website_original_prompt", None)
-    keyboard = [
-        ["🛍 E-Commerce Store", "📅 Booking Website"],
-        ["🌐 Portfolio", "🏢 Business / Agency"],
-        ["🍽 Restaurant / Food", "🏠 Real Estate"],
-        ["🎓 Education / Courses", "🎟 Events / Tickets"],
-        ["💻 SaaS / Web App", "💪 Fitness / Wellness"],
-        ["📰 Blog / Magazine", "📈 Crypto / Staking"],
-        ["✨ Custom Website"],
-        ["📋 Paste a Website Prompt"],
+    type_options = [
+        ("🛍 Online Store", "store"), ("📅 Booking & Services", "booking"),
+        ("🌐 Portfolio", "portfolio"), ("🏢 Business / Agency", "agency"),
+        ("🍽 Restaurant", "restaurant"), ("🏠 Real Estate", "real_estate"),
+        ("🎓 Education", "education"), ("🎟 Events", "events"),
+        ("💻 SaaS / Web App", "saas"), ("💪 Fitness / Wellness", "fitness"),
+        ("📰 Blog / Magazine", "blog"), ("📈 Crypto", "crypto"),
     ]
-    await update.message.reply_text(
-        "🛠 **Interactive Mini-App Builder (Step 1 of 5)**\n\n"
-        "What kind of website or Mini-App do you want to create? Choose a category or build your own idea.\n"
-        "_(Send /cancel at any time to stop)_",
-        reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
+    keyboard = [
+        [InlineKeyboardButton(label, callback_data=f"builder:type:{kind}") for label, kind in type_options[index:index + 2]]
+        for index in range(0, len(type_options), 2)
+    ]
+    keyboard.extend([
+        [InlineKeyboardButton("✨ Create something custom", callback_data="builder:type:custom")],
+        [InlineKeyboardButton("📋 Paste a website prompt", callback_data="builder:type:prompt")],
+    ])
+    await update.effective_message.reply_text(
+        "✦ **WEBSITE STUDIO**\\n\\n"
+        "Let's create a complete digital experience. First, choose the kind of website you want. "
+        "Your design system, backgrounds, logo and page layouts will be applied across the entire website.\\n\\n"
+        "You can also paste a prompt prepared in ChatGPT, Claude, Gemini or another tool.\\n"
+        "_Owner workspace · Send /cancel at any time._",
+        reply_markup=InlineKeyboardMarkup(keyboard),
         parse_mode="Markdown"
     )
     return STEP_TYPE
@@ -2017,9 +2025,24 @@ async def build_step_prompt_review(update: Update, context: ContextTypes.DEFAULT
 
 
 async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chosen = (update.message.text or "").strip()
+    if update.callback_query:
+        await update.callback_query.answer()
+        raw_choice = (update.callback_query.data or "").rsplit(":", 1)[-1]
+        choice_labels = {
+            "store": "🛍 Online Store", "booking": "📅 Booking & Services",
+            "portfolio": "🌐 Portfolio", "agency": "🏢 Business / Agency",
+            "restaurant": "🍽 Restaurant", "real_estate": "🏠 Real Estate",
+            "education": "🎓 Education", "events": "🎟 Events",
+            "saas": "💻 SaaS / Web App", "fitness": "💪 Fitness / Wellness",
+            "blog": "📰 Blog / Magazine", "crypto": "📈 Crypto",
+            "custom": "✨ Custom Website", "prompt": "📋 Paste a Website Prompt",
+        }
+        chosen = choice_labels.get(raw_choice, "")
+        await update.callback_query.edit_message_text(f"Selected: {chosen}. Let's configure your website.")
+    else:
+        chosen = (update.effective_message.text or "").strip()
     if chosen == "📋 Paste a Website Prompt":
-        await update.message.reply_text(
+        await update.effective_message.reply_text(
             "📋 Paste your complete website prompt here. It can come from ChatGPT, Claude, Gemini, or anywhere else.\n\n"
             "I’ll turn it into a website plan for you to review before building.\n"
             "Please keep it between 20 and 50,000 characters. For prompts over Telegram’s message limit, attach a .txt or .md file. Send /cancel to stop.",
