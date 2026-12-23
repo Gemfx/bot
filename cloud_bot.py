@@ -1006,7 +1006,7 @@ def render_interactive_webapp(data: dict) -> str:
     safe_about_title = html_lib.escape(about_title)
     safe_about_text = html_lib.escape(about_text)
     safe_title = html_lib.escape(title)
-    logo_image = safe_text(data.get("logo_image"), "", 700000)
+    logo_image = safe_text(data.get("logo_image"), "", 11200000)
     background_image = safe_text(data.get("background_image"), "", 700000)
     def safe_image_data_uri(value):
         return value if re.fullmatch(r"data:image/(?:webp|jpeg|png);base64,[A-Za-z0-9+/=]+", value or "") else ""
