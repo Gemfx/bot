@@ -112,8 +112,14 @@ def generate_logo_asset(
     if len(png_bytes) > 8 * 1024 * 1024:
         raise RuntimeError("The generated logo is too large to attach. Generate a simpler logo concept.")
     encoded = base64.b64encode(png_bytes).decode("ascii")
+    favicon = image.copy()
+    favicon.thumbnail((128, 128), Image.Resampling.LANCZOS)
+    favicon_output = io.BytesIO()
+    favicon.save(favicon_output, format="PNG", optimize=True)
+    favicon_encoded = base64.b64encode(favicon_output.getvalue()).decode("ascii")
     return {
         "data_uri": "data:image/png;base64," + encoded,
+        "favicon_data_uri": "data:image/png;base64," + favicon_encoded,
         "png_bytes": png_bytes,
         "interaction_id": str(getattr(response, "id", "") or ""),
         "has_transparency": "A" in image.getbands() and image.getchannel("A").getextrema()[0] < 255,
