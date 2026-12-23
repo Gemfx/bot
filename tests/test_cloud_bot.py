@@ -145,7 +145,7 @@ class GuidedWebsiteInlineFlowTests(unittest.IsolatedAsyncioTestCase):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock
 
-        long_description = "A detailed website brief. " * 150
+        long_description = ("A detailed website brief. " * 150).strip()
         message = SimpleNamespace(text=long_description, reply_text=AsyncMock())
         update = SimpleNamespace(callback_query=None, effective_message=message)
         context = SimpleNamespace(user_data={
