@@ -17,7 +17,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, Response
 
-from telegram import Update, BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from telegram import Update, BotCommand, BotCommandScopeChat, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.ext import (
     ApplicationBuilder,
     ApplicationHandlerStop,
@@ -477,7 +477,18 @@ async def lifespan(app: FastAPI):
             BotCommand("sm", "Social Media Manager"),
             BotCommand("help", "Show Commands"),
         ]
+        # Regular users receive the standard feature menu. Owner-only commands
+        # are added only to each configured owner's private command scope.
         await tg_app_global.bot.set_my_commands(tg_menu)
+        owner_menu = [*tg_menu, BotCommand("access", "Manage pending access requests")]
+        for owner_id in TELEGRAM_OWNER_IDS:
+            try:
+                await tg_app_global.bot.set_my_commands(
+                    owner_menu,
+                    scope=BotCommandScopeChat(chat_id=int(owner_id)),
+                )
+            except (TypeError, ValueError) as exc:
+                print(f"[!] Could not register owner Telegram command menu for configured owner: {type(exc).__name__}")
 
         if TELEGRAM_UPDATE_MODE == "webhook":
             webhook_base = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
