@@ -2751,10 +2751,6 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data["build_data"]["services"] = selected.copy()
             context.user_data["build_data"].pop("items", None)
         else:
-            if app_type in {"booking", "agency", "fitness"}:
-            context.user_data["build_data"]["services"] = selected.copy()
-            context.user_data["build_data"].pop("items", None)
-        else:
             context.user_data["build_data"]["items"] = ", ".join(selected) if app_type == "store" else selected
         await update.message.reply_text(
             "✅ Selection complete: " + ", ".join(selected[:12]),
