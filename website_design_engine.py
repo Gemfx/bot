@@ -198,6 +198,10 @@ def render_designed_website(data: dict) -> str:
         safe = _safe_https(url)
         if safe and safe not in images:
             images.append(safe)
+    favicon = _text(data.get("favicon_image"), 250000)
+    if not re.fullmatch(r"data:image/png;base64,[A-Za-z0-9+/=]+", favicon):
+        favicon = ""
+    favicon_html = f'<link rel="icon" type="image/png" href="{favicon}">' if favicon else ""
     logo = _text(data.get("logo_image"), 11_200_000)
     if not re.fullmatch(r"data:image/(?:webp|jpeg|png);base64,[A-Za-z0-9+/=]+", logo):
         logo = ""
@@ -237,7 +241,7 @@ def render_designed_website(data: dict) -> str:
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="{html.escape(description[:300], quote=True)}"><meta name="theme-color" content="{accent}">
-<title>{html.escape(title)}</title>
+<title>{html.escape(title)}</title>{favicon_html}
 <style>
 :root{{--accent:{accent};--paper:{paper};--ink:{ink};--muted:color-mix(in srgb,var(--ink) 58%,var(--paper));--line:color-mix(in srgb,var(--ink) 14%,var(--paper));--font-heading:{heading_font};--font-body:{body_font}}}
 *{{box-sizing:border-box}}html{{scroll-behavior:smooth}}body{{margin:0;background:var(--paper);color:var(--ink);font-family:var(--font-body);line-height:1.65}}a{{color:inherit;text-decoration:none}}a:focus-visible{{outline:3px solid var(--accent);outline-offset:4px}}
