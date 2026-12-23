@@ -3129,6 +3129,95 @@ async def build_step_asset_document(update: Update, context: ContextTypes.DEFAUL
     return await _save_builder_image(update, context, await document.get_file())
 
 
+async def _generate_logo_preview(update: Update, context: ContextTypes.DEFAULT_TYPE, revision: str = "", continue_previous: bool = False):
+    brief = context.user_data.setdefault("logo_brief", {})
+    if not os.getenv("GEMINI_API_KEY", "").strip():
+        await update.effective_message.reply_text("AI logo generation is not configured. Add GEMINI_API_KEY to Render's environment variables and redeploy.")
+        return STEP_ASSETS
+    status = await update.effective_message.reply_text("🎨 Creating your logo concept with Gemini…")
+    try:
+        candidates = context.user_data.setdefault("logo_candidates", [])
+        previous_id = candidates[-1].get("interaction_id", "") if continue_previous and candidates else ""
+        result = await asyncio.to_thread(
+            generate_logo_asset,
+            brand_name=brief.get("brand_name", ""),
+            tagline=brief.get("tagline", ""),
+            industry=brief.get("industry", ""),
+            description=brief.get("description", ""),
+            style=brief.get("style", "modern"),
+            colours=brief.get("colours", ""),
+            symbol_preferences=brief.get("symbol_preferences", ""),
+            instructions=brief.get("instructions", ""),
+            revision=revision,
+            previous_interaction_id=previous_id,
+        )
+        candidates.append(result)
+        context.user_data["logo_candidates"] = candidates[-6:]
+        index = len(context.user_data["logo_candidates"]) - 1
+        await status.delete()
+        filename = re.sub(r"[^A-Za-z0-9_-]+", "-", brief.get("brand_name", "brand")).strip("-") or "brand"
+        photo = io.BytesIO(result["png_bytes"])
+        photo.name = filename + "-logo-concept-" + str(index + 1) + ".png"
+        keyboard = InlineKeyboardMarkup([
+            [InlineKeyboardButton("✅ Use this logo", callback_data="logo:select:" + str(index))],
+            [InlineKeyboardButton("🔄 Generate another concept", callback_data="logo:variation"),
+             InlineKeyboardButton("✏️ Revise this design", callback_data="logo:revise")],
+        ])
+        await update.effective_message.reply_photo(
+            photo=photo,
+            caption="Logo concept " + str(index + 1) + " for " + brief.get("brand_name", "your brand") + ". Choose it, generate another concept, or request a revision.",
+            reply_markup=keyboard,
+        )
+        document = io.BytesIO(result["png_bytes"])
+        document.name = photo.name
+        caption = "Original PNG download. "
+        caption += "Transparent background verified." if result.get("has_transparency") else "Transparency was not present in the provider image."
+        await update.effective_message.reply_document(document=document, caption=caption)
+        return STEP_ASSETS
+    except Exception as exc:
+        try:
+            await status.delete()
+        except Exception:
+            pass
+        message = str(exc)[:450] if isinstance(exc, (RuntimeError, ValueError)) else "Unexpected image-provider error. Check the Render logs."
+        await update.effective_message.reply_text("❌ " + message)
+        return STEP_ASSETS
+
+
+async def build_logo_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    parts = (query.data or "").split(":")
+    if len(parts) >= 3 and parts[1] == "style":
+        context.user_data.setdefault("logo_brief", {})["style"] = parts[2]
+        context.user_data["logo_stage"] = "colours"
+        await query.edit_message_text("Style selected: " + parts[2].title() + ". Enter preferred colours, e.g. navy blue, electric purple and white. You can also type 'Any suitable colours'.")
+        return STEP_ASSETS
+    candidates = context.user_data.get("logo_candidates", [])
+    if len(parts) >= 3 and parts[1] == "select":
+        try:
+            selected = candidates[int(parts[2])]
+        except (ValueError, IndexError, TypeError):
+            await query.message.reply_text("That logo option is no longer available. Generate another concept.")
+            return STEP_ASSETS
+        data = context.user_data.setdefault("build_data", {})
+        data["logo_image"] = selected["data_uri"]
+        data["generate_logo"] = False
+        data["logo_source"] = "gemini"
+        context.user_data["selected_logo_png"] = selected["png_bytes"]
+        context.user_data.pop("logo_stage", None)
+        await query.edit_message_caption(caption="✅ Logo selected. It will be applied to your website branding.")
+        return await _finish_builder_assets(update, context)
+    if len(parts) >= 2 and parts[1] == "variation":
+        return await _generate_logo_preview(update, context, revision="Create a clearly different original alternative concept for this same brand. Explore a new visual direction.")
+    if len(parts) >= 2 and parts[1] == "revise":
+        context.user_data["logo_stage"] = "revision"
+        await query.message.reply_text("Describe the changes you want. For example: simplify the symbol, use more elegant typography, or change the palette to navy and gold.")
+        return STEP_ASSETS
+    await query.message.reply_text("Choose one of the logo actions shown.")
+    return STEP_ASSETS
+
+
 async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
     choice = (update.effective_message.text or "").strip()
     build_data = context.user_data.setdefault("build_data", {})
