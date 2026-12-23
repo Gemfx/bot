@@ -77,6 +77,17 @@ if os.getenv("TELEGRAM_OWNER_ID", "").strip():
 def is_telegram_owner(user_id) -> bool:
     return bool(user_id is not None and TELEGRAM_OWNER_IDS and str(user_id) in TELEGRAM_OWNER_IDS)
 
+async def is_telegram_user_allowed(user_id) -> bool:
+    if is_telegram_owner(user_id):
+        return True
+    if user_id is None:
+        return False
+    try:
+        return await asyncio.to_thread(access_control.is_approved, "telegram", user_id)
+    except Exception as exc:
+        print(f"[!] Telegram user access lookup failed closed: {exc}")
+        return False
+
 async def access_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Block every unapproved Telegram interaction before feature handlers run."""
     user = update.effective_user
@@ -1745,7 +1756,7 @@ async def tg_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
     pending = context.user_data.get('pending_site_edit')
     if not pending or not update.message: return
     user_id = update.effective_user.id if update.effective_user else None
-    if not is_telegram_owner(user_id):
+    if not await is_telegram_user_allowed(user_id):
         context.user_data.pop('pending_site_edit', None); return
     value = update.message.text.strip(); field = pending.get('field')
     if field == 'title' and value and len(value) <= 100: pass
@@ -1797,7 +1808,7 @@ async def tg_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def tg_edit_preview_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     user_id = query.from_user.id if query and query.from_user else None
-    if not is_telegram_owner(user_id):
+    if not await is_telegram_user_allowed(user_id):
         await query.answer('Not authorized.', show_alert=True); return
     parts = query.data.split(':')
     if len(parts) != 3 or parts[1] not in ('save', 'discard'):
@@ -1869,7 +1880,7 @@ async def tg_edit_preview_callback(update: Update, context: ContextTypes.DEFAULT
 async def tg_edit_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     user_id = query.from_user.id if query and query.from_user else None
-    if not is_telegram_owner(user_id):
+    if not await is_telegram_user_allowed(user_id):
         await query.answer('Not authorized.', show_alert=True); return
     await query.answer()
     parts = query.data.split(':')
@@ -1898,7 +1909,7 @@ async def tg_edit_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id if update.effective_user else None
-    if not is_telegram_owner(user_id):
+    if not await is_telegram_user_allowed(user_id):
         await update.effective_message.reply_text("This command is available to the bot owner only.")
         return
     args = context.args or []
@@ -1966,7 +1977,7 @@ async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def tg_myapps(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id if update.effective_user else None
-    if not is_telegram_owner(user_id):
+    if not await is_telegram_user_allowed(user_id):
         await update.effective_message.reply_text("This command is available to the bot owner only.")
         return
     projects = [p for p in load_saved_projects() if str(p.get('user_id')) == str(user_id)]
@@ -1985,7 +1996,7 @@ async def tg_myapps(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def tg_app_dashboard_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     user_id = update.effective_user.id if update.effective_user else None
-    if not is_telegram_owner(user_id):
+    if not await is_telegram_user_allowed(user_id):
         await query.answer('Not authorized.', show_alert=True); return
     await query.answer()
     parts = (query.data or '').split(':')
@@ -2021,7 +2032,7 @@ async def tg_app_dashboard_callback(update: Update, context: ContextTypes.DEFAUL
             await query.edit_message_text('Deletion failed. Your saved Mini-App has been kept.')
 
 async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+    if not await is_telegram_user_allowed(update.effective_user.id if update.effective_user else None):
         await update.effective_message.reply_text("The Mini-App Builder is available to the bot owner only.")
         return ConversationHandler.END
 
@@ -2155,7 +2166,7 @@ async def _process_website_prompt(update: Update, context: ContextTypes.DEFAULT_
 
 
 async def build_step_prompt_details(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+    if not await is_telegram_user_allowed(update.effective_user.id if update.effective_user else None):
         await update.effective_message.reply_text("The prompt-based Website Builder is available to the bot owner only.")
         return ConversationHandler.END
     owner_notes = (update.effective_message.text or "").strip()
@@ -2175,14 +2186,14 @@ async def build_step_prompt_details(update: Update, context: ContextTypes.DEFAUL
 
 
 async def build_step_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+    if not await is_telegram_user_allowed(update.effective_user.id if update.effective_user else None):
         await update.effective_message.reply_text("The prompt-based Website Builder is available to the bot owner only.")
         return ConversationHandler.END
     return await _process_website_prompt(update, context, update.message.text or "")
 
 
 async def build_step_prompt_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+    if not await is_telegram_user_allowed(update.effective_user.id if update.effective_user else None):
         await update.effective_message.reply_text("The prompt-based Website Builder is available to the bot owner only.")
         return ConversationHandler.END
     document = update.message.document
@@ -2204,7 +2215,7 @@ async def build_step_prompt_document(update: Update, context: ContextTypes.DEFAU
 
 
 async def build_step_prompt_review(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+    if not await is_telegram_user_allowed(update.effective_user.id if update.effective_user else None):
         await update.effective_message.reply_text("The prompt-based Website Builder is available to the bot owner only.")
         return ConversationHandler.END
     choice = (update.message.text or "").strip()
@@ -3195,7 +3206,7 @@ async def build_step_style(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def build_step_guided_details(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+    if not await is_telegram_user_allowed(update.effective_user.id if update.effective_user else None):
         await update.effective_message.reply_text("Website content intake is available to the bot owner only.")
         return ConversationHandler.END
     notes = (update.effective_message.text or "").strip()
@@ -3255,7 +3266,7 @@ async def _finish_builder_assets(update: Update, context: ContextTypes.DEFAULT_T
 
 
 async def _save_builder_image(update: Update, context: ContextTypes.DEFAULT_TYPE, telegram_file):
-    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+    if not await is_telegram_user_allowed(update.effective_user.id if update.effective_user else None):
         await update.effective_message.reply_text("Website assets can only be uploaded by the bot owner.")
         return ConversationHandler.END
     if telegram_file.file_size and telegram_file.file_size > 8 * 1024 * 1024:
