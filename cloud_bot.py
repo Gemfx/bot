@@ -2563,15 +2563,32 @@ async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return STEP_ITEMS
 
     if app_type == "crypto":
-        step_label = "Assets / Staking Pools"
+        step_label = "Crypto Assets"
+        step_instruction = "Select the coins or tokens you want to include."
         options = ["Bitcoin (BTC)", "Ethereum (ETH)", "Solana (SOL)", "BNB (BNB)", "XRP (XRP)", "Dogecoin (DOGE)"]
     else:
-        step_label = {"store": "Products", "booking": "Bookable Services", "portfolio": "Skills / Portfolio Highlights"}.get(app_type, "Services, features or content")
+        step_labels = {
+            "store": ("Products", "Select the products you want to display."),
+            "booking": ("Services", "Select the services customers can book."),
+            "agency": ("Services", "Select the services your agency provides."),
+            "fitness": ("Fitness Services", "Select the training and coaching services you offer."),
+            "portfolio": ("Portfolio Highlights", "Select the skills and work you want to showcase."),
+            "restaurant": ("Menu Items", "Select the food and drink categories you want to display."),
+            "real_estate": ("Property Listings", "Select the types of properties you want to showcase."),
+            "education": ("Courses", "Select the courses and learning options you offer."),
+            "events": ("Events", "Select the event types or ticket options you offer."),
+            "saas": ("Product Features", "Select the features or plans your software provides."),
+            "blog": ("Content Categories", "Select the topics your website will cover."),
+            "custom": ("Services or Offerings", "Select what your business offers."),
+        }
+        step_label, step_instruction = step_labels.get(
+            app_type, ("Website Content", "Select the content you want to include.")
+        )
         options = ITEM_OPTIONS.get(app_type, ["Featured service", "About us", "Contact", "Our story", "Why choose us", "Get started"])
     context.user_data["item_selected"] = []
     context.user_data["item_option_values"] = options
     await update.effective_message.reply_text(
-        f"📦 **Step 4 of 5: {step_label}**\n\nTap as many suggestions as you want. Choose **Add my own** to type your own entries, or **Done selecting** to continue.",
+        f"📦 **Step 4 of 5: {step_label}**\n\n{step_instruction} Tap the suggestions that apply. Choose **Add my own** to enter your own items, or **Done selecting** to continue.",
         reply_markup=item_selection_keyboard(context),
         parse_mode="Markdown"
     )
