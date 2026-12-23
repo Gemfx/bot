@@ -26,7 +26,7 @@ _DEFAULT_ACCENTS = {
 def _text(value, limit=500, fallback=""):
     if not isinstance(value, str):
         return fallback
-    return re.sub(r"\\s+", " ", value).strip()[:limit]
+    return re.sub(r"\s+", " ", value).strip()[:limit]
 
 
 def _slug(value):
@@ -48,14 +48,14 @@ def _safe_contact_links(contact):
     if not isinstance(contact, dict):
         return links
     email = _text(contact.get("email"), 160)
-    if re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", email):
+    if re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
         links.append(("Email", "mailto:" + email))
     phone = _text(contact.get("phone"), 60)
-    if re.fullmatch(r"[+0-9(). \\-]{7,30}", phone):
+    if re.fullmatch(r"[+0-9(). \-]{7,30}", phone):
         links.append(("Call", "tel:" + re.sub(r"[^+0-9]", "", phone)))
     whatsapp = _text(contact.get("whatsapp"), 60)
-    if re.fullmatch(r"[+0-9(). \\-]{7,30}", whatsapp):
-        digits = re.sub(r"\\D", "", whatsapp)
+    if re.fullmatch(r"[+0-9(). \-]{7,30}", whatsapp):
+        digits = re.sub(r"\D", "", whatsapp)
         if len(digits) >= 8:
             links.append(("WhatsApp", "https://wa.me/" + digits))
     social_links = contact.get("social_links") if isinstance(contact.get("social_links"), list) else []
@@ -284,8 +284,8 @@ def website_quality_audit(html_code: str, data: dict) -> dict:
         issues.append("Mobile navigation toggle is not implemented.")
     if 'href="#"' in html_code or 'href=""' in html_code:
         issues.append("A placeholder or empty link was found.")
-    for match in re.finditer(r"<img\\b([^>]*)>", html_code, flags=re.IGNORECASE):
-        if not re.search(r'\\balt=', match.group(1), flags=re.IGNORECASE):
+    for match in re.finditer(r"<img\b([^>]*)>", html_code, flags=re.IGNORECASE):
+        if not re.search(r'\balt=', match.group(1), flags=re.IGNORECASE):
             issues.append("An image is missing alternative text.")
             break
     if not data.get("images"):
