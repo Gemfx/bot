@@ -195,7 +195,7 @@ def parse_website_prompt(prompt: str) -> dict:
         "design_direction (string containing the palette roles, typography pairing, hero and section composition, image direction, navigation treatment, responsive behaviour and interaction rationale), "
         "about_text (string, only owner-provided factual About copy), contact_details (object with email, phone, whatsapp, address, website, social_links array), forms_requested (boolean). " 
         "Only set forms_requested true when the owner explicitly asks for a visitor-facing form. Never add contact or enquiry forms by default. Do not invent contact details. " 
-        eyebrow, headline, primary_cta, secondary_cta, hero_image_brief (strings). 
+        "eyebrow, headline, primary_cta, secondary_cta, hero_image_brief (strings). "
         "Use pages and features specific to the project. A portfolio may need CV, experience, projects, "
         "certificates and contact; a shop may need catalog, product details, cart and checkout; a job "
         "platform may need job listings, employer profiles, applications and CV submission. These are "
