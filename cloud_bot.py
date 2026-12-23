@@ -2969,7 +2969,8 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await update.message.reply_text(
             f"✅ **{build_data.get('title')} is Live!**\\n\\n"
             f"🔗 **URL:** `{live_url}`\\n"
-            f"Want to build another? Send `/build` anytime.",
+            + ("\\n⚠️ Quality notes: " + " ".join(image_warnings[:3]) if image_warnings else "")
+            + "\\nWant to build another? Send `/build` anytime.",
             reply_markup=InlineKeyboardMarkup(keyboard),
             parse_mode="Markdown"
         )
