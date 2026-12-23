@@ -115,6 +115,8 @@ def parse_website_prompt(prompt: str) -> dict:
         "theme_hex (optional six-digit HEX), "
         "design_style (one of minimalist, luxury, modern, corporate, creative, futuristic, elegant), "
         "design_direction (string), "
+        "about_text (string, only owner-provided factual About copy), contact_details (object with email, phone, whatsapp, address, website, social_links array), forms_requested (boolean). " 
+        "Only set forms_requested true when the owner explicitly asks for a visitor-facing form. Never add contact or enquiry forms by default. Do not invent contact details. " 
         "eyebrow, headline, primary_cta, secondary_cta (strings). "
         "Use pages and features specific to the project. A portfolio may need CV, experience, projects, "
         "certificates and contact; a shop may need catalog, product details, cart and checkout; a job "
@@ -179,6 +181,16 @@ def parse_website_prompt(prompt: str) -> dict:
         "theme_hex": theme_hex,
         "design_style": style,
         "design_direction": _clean_text(data.get("design_direction"), 400),
+        "about_text": _clean_text(data.get("about_text"), 1200),
+        "contact_details": {
+            "email": _clean_text((data.get("contact_details") or {}).get("email"), 160) if isinstance(data.get("contact_details"), dict) else "",
+            "phone": _clean_text((data.get("contact_details") or {}).get("phone"), 60) if isinstance(data.get("contact_details"), dict) else "",
+            "whatsapp": _clean_text((data.get("contact_details") or {}).get("whatsapp"), 60) if isinstance(data.get("contact_details"), dict) else "",
+            "address": _clean_text((data.get("contact_details") or {}).get("address"), 240) if isinstance(data.get("contact_details"), dict) else "",
+            "website": _clean_text((data.get("contact_details") or {}).get("website"), 240) if isinstance(data.get("contact_details"), dict) else "",
+            "social_links": _clean_string_list((data.get("contact_details") or {}).get("social_links"), 12, 240) if isinstance(data.get("contact_details"), dict) else [],
+        },
+        "forms_requested": data.get("forms_requested") is True,
         "eyebrow": _clean_text(data.get("eyebrow"), 100),
         "headline": _clean_text(data.get("headline"), 180),
         "primary_cta": _clean_text(data.get("primary_cta"), 40),
