@@ -37,7 +37,13 @@ def _storage_config():
 
 def _raise_storage_error(response, operation):
     """Raise a useful, credential-safe error for a failed Storage request."""
-    if response.status_code < 400:
+    status_code = getattr(response, "status_code", None)
+    # Lightweight mocked responses in unit tests may omit status_code; retain
+    # requests' standard raise_for_status behavior for those response doubles.
+    if not isinstance(status_code, int):
+        response.raise_for_status()
+        return
+    if status_code < 400:
         return
     body = (response.text or "").strip()
     secret = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
