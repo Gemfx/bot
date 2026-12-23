@@ -1306,7 +1306,7 @@ class TelegramWebhookEndpointTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_webhook_parses_and_queues_valid_update(self):
         from unittest.mock import AsyncMock
-        update = object()
+        update = type("Update", (), {"update_id": 123})()
         app = type("App", (), {"bot": object(), "update_queue": AsyncMock()})()
         with patch.object(cloud_bot, "TELEGRAM_UPDATE_MODE", "webhook"), \
              patch.object(cloud_bot, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret"), \
