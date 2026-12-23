@@ -961,12 +961,12 @@ def render_interactive_webapp(data: dict) -> str:
             continue
         escaped_value = html_lib.escape(value)
         href = ""
-        if key == "email" and re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", value):
+        if key == "email" and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
             href = "mailto:" + value
-        elif key == "phone" and re.fullmatch(r"[+0-9(). \\-]{7,30}", value):
+        elif key == "phone" and re.fullmatch(r"[+0-9(). \-]{7,30}", value):
             href = "tel:" + re.sub(r"[^+0-9]", "", value)
-        elif key == "whatsapp" and re.fullmatch(r"[+0-9(). \\-]{7,30}", value):
-            digits = re.sub(r"\\D", "", value)
+        elif key == "whatsapp" and re.fullmatch(r"[+0-9(). \-]{7,30}", value):
+            digits = re.sub(r"\D", "", value)
             if len(digits) >= 8:
                 href = "https://wa.me/" + digits
         elif key == "website":
