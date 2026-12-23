@@ -297,8 +297,17 @@ def website_quality_audit(html_code: str, data: dict) -> dict:
             break
     if not data.get("images") and not data.get("background_image"):
         warnings.append("No verified image asset was supplied or generated; the design uses a deliberate graphic composition instead of unrelated stock photography.")
-    if data.get("forms_requested") and not _safe_contact_links(data.get("contact_details")):
-        warnings.append("A requested form has no verified submission destination. Do not present a fake success state; provide a real endpoint before enabling submission.")
+    if data.get("forms_requested"):
+        warnings.append("A visitor form was requested, but this renderer does not yet have a verified form-submission endpoint. No fake form or success state was added.")
+    features = data.get("features") if isinstance(data.get("features"), list) else []
+    unsupported_terms = ("checkout", "payment", "login", "registration", "authentication", "customer account", "database", "live search")
+    requested = []
+    for feature in features:
+        value = feature if isinstance(feature, str) else " ".join(str(feature.get(k, "")) for k in ("name", "details")) if isinstance(feature, dict) else ""
+        if any(term in value.casefold() for term in unsupported_terms):
+            requested.append(_text(value, 120))
+    if requested:
+        warnings.append("Some requested features need a real integration before they can be enabled: " + "; ".join(requested[:4]))
     return {"passed": not issues, "issues": issues, "warnings": warnings}
 
 
