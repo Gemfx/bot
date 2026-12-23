@@ -67,6 +67,17 @@ def _safe_contact_links(contact):
     return links
 
 
+def _offerings_page_name(data):
+    site_type = _text(data.get("type"), 40).lower()
+    return {
+        "store": "Products",
+        "restaurant": "Menu",
+        "real_estate": "Properties",
+        "education": "Programmes",
+        "events": "Events",
+    }.get(site_type, "Services")
+
+
 def _clean_page_records(data):
     raw = data.get("pages") if isinstance(data.get("pages"), list) else []
     pages = []
@@ -115,13 +126,15 @@ def _clean_page_records(data):
     if not pages:
         pages = [{"name": "Home", "slug": "home", "purpose": _text(data.get("primary_goal") or data.get("desc"), 300), "blocks": []}]
         if data.get("items") or data.get("services"):
-            pages.append({"name": "Services", "slug": "services", "purpose": "Explore the services and offerings provided by the business.", "blocks": []})
+            label = _offerings_page_name(data)
+            pages.append({"name": label, "slug": _slug(label), "purpose": "Explore the products, programmes or services provided by the business.", "blocks": []})
         if _text(data.get("about_text"), 50000):
             pages.append({"name": "About", "slug": "about", "purpose": "Learn about the business and its approach.", "blocks": []})
     if pages[0]["slug"] != "home":
         pages.insert(0, {"name": "Home", "slug": "home", "purpose": _text(data.get("primary_goal") or data.get("desc"), 300), "blocks": []})
     if (data.get("items") or data.get("services")) and not any(page["slug"] in {"services", "offerings", "products", "menu"} for page in pages):
-        pages.append({"name": "Services", "slug": "services", "purpose": "Explore the services and offerings provided by the business.", "blocks": []})
+        label = _offerings_page_name(data)
+        pages.append({"name": label, "slug": _slug(label), "purpose": "Explore the products, programmes or services provided by the business.", "blocks": []})
     if _text(data.get("about_text"), 50000) and not any(page["slug"] == "about" for page in pages):
         pages.append({"name": "About", "slug": "about", "purpose": "Learn about the business and its approach.", "blocks": []})
     return pages[:20]
