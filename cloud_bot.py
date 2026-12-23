@@ -3721,13 +3721,13 @@ def crypto_price_text(coin, price):
     return f"💵 {coin.get('name', 'Coin')} ({symbol}): ${value} USD"
 
 
-async def send_crypto_price(message, coin_id, coin_name="this coin"):
+async def send_crypto_price(message, coin_id, coin_name="this coin", coin_symbol=""):
     try:
         price = await asyncio.to_thread(fetch_crypto_price_by_id, coin_id)
         if price is None:
             await message.edit_text(f"⚠️ {coin_name} was found, but its USD price is currently unavailable.")
             return
-        await message.edit_text(crypto_price_text({"name": coin_name, "symbol": ""}, price),
+        await message.edit_text(crypto_price_text({"name": coin_name, "symbol": coin_symbol}, price),
                                 reply_markup=InlineKeyboardMarkup([[
                                     InlineKeyboardButton("⬅️ Back to coins", callback_data="crypto:menu")
                                 ]]))
@@ -3756,7 +3756,7 @@ async def crypto_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         if not coin:
             return await query.edit_message_text("That coin option is no longer available.")
         status = await query.edit_message_text(f"🔎 Fetching {coin[0]} price…")
-        return await send_crypto_price(status, coin_id, coin[0])
+        return await send_crypto_price(status, coin_id, coin[0], coin[2])
 
 
 async def tg_crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
