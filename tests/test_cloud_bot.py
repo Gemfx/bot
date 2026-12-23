@@ -80,6 +80,68 @@ class TelegramOwnerCommandAccessTests(unittest.IsolatedAsyncioTestCase):
         load_projects.assert_not_called()
 
 
+class GuidedWebsiteDetailsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_guided_about_and_contact_details_are_saved_without_invention(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        message = SimpleNamespace(
+            text="About: We design thoughtful spaces.\nEmail: hello@example.com\nPhone/WhatsApp: +234 801 234 5678\nAddress: 12 Example Road\nSocial links: https://instagram.com/example",
+            reply_text=AsyncMock(),
+        )
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=12345),
+            effective_message=message,
+        )
+        context = SimpleNamespace(user_data={"build_data": {"title": "Example Studio"}})
+        with patch.object(cloud_bot, "is_telegram_owner", return_value=True):
+            result = await cloud_bot.build_step_guided_details(update, context)
+        self.assertEqual(result, cloud_bot.STEP_ASSETS)
+        self.assertEqual(context.user_data["build_data"]["about_text"], "We design thoughtful spaces.")
+        details = context.user_data["build_data"]["contact_details"]
+        self.assertEqual(details["email"], "hello@example.com")
+        self.assertEqual(details["whatsapp"], "+234 801 234 5678")
+        self.assertEqual(details["address"], "12 Example Road")
+        self.assertEqual(details["social_links"], ["https://instagram.com/example"])
+
+
+class GuidedWebsiteInlineFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_title_and_description_choices_advance_to_inline_item_picker(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        message = SimpleNamespace(reply_text=AsyncMock(), text=None)
+        title_query = SimpleNamespace(
+            data="builder:title:0",
+            answer=AsyncMock(),
+            edit_message_text=AsyncMock(),
+        )
+        update = SimpleNamespace(
+            callback_query=title_query,
+            effective_message=message,
+            effective_user=SimpleNamespace(id=12345),
+        )
+        context = SimpleNamespace(user_data={
+            "build_data": {"type": "store"},
+            "title_option_values": ["Sample Store"],
+        })
+        self.assertEqual(await cloud_bot.build_step_title(update, context), cloud_bot.STEP_DESC)
+        self.assertEqual(context.user_data["build_data"]["title"], "Sample Store")
+        self.assertIsInstance(message.reply_text.await_args.kwargs["reply_markup"], cloud_bot.InlineKeyboardMarkup)
+
+        message.reply_text.reset_mock()
+        desc_query = SimpleNamespace(
+            data="builder:desc:0",
+            answer=AsyncMock(),
+            edit_message_text=AsyncMock(),
+        )
+        update.callback_query = desc_query
+        context.user_data["desc_option_values"] = ["A sample store description."]
+        self.assertEqual(await cloud_bot.build_step_desc(update, context), cloud_bot.STEP_ITEMS)
+        self.assertEqual(context.user_data["build_data"]["desc"], "A sample store description.")
+        self.assertIsInstance(message.reply_text.await_args.kwargs["reply_markup"], cloud_bot.InlineKeyboardMarkup)
+
+
 class MiniAppSafetyTests(unittest.TestCase):
     def test_telegram_token_uses_canonical_environment_name(self):
         token = cloud_bot.resolve_telegram_bot_token({
@@ -127,6 +189,56 @@ class MiniAppSafetyTests(unittest.TestCase):
         self.assertIn("&lt;img", html)
         self.assertIn("Design", html)
         self.assertIn("Development", html)
+
+    def test_uploaded_brand_logo_and_background_apply_across_the_site(self):
+        html = cloud_bot.render_interactive_webapp({
+            "type": "agency",
+            "title": "Studio",
+            "logo_image": "data:image/webp;base64,QUJD",
+            "background_image": "data:image/jpeg;base64,REVG",
+            "design_style": "luxury",
+        })
+        self.assertIn('class="brand-logo"', html)
+        self.assertIn('src="data:image/webp;base64,QUJD"', html)
+        self.assertIn("--site-background-image:url('data:image/jpeg;base64,REVG')", html)
+        self.assertIn('body[data-design-style="luxury"] h1', html)
+        self.assertIn('.about-inner,footer', html)
+
+    def test_unsafe_logo_and_background_urls_are_rejected(self):
+        html = cloud_bot.render_interactive_webapp({
+            "type": "agency",
+            "logo_image": "javascript:alert(1)",
+            "background_image": "https://attacker.example/image.jpg",
+        })
+        self.assertNotIn('src="javascript:alert(1)"', html)
+        self.assertNotIn('url("https://attacker.example/image.jpg")', html)
+        self.assertIn('<span class="brand-mark"', html)
+
+    def test_empty_store_does_not_show_invented_products(self):
+        html = cloud_bot.render_interactive_webapp({"type": "store", "items": []})
+        self.assertNotIn("Featured collection", html)
+        self.assertNotIn("Everyday essentials", html)
+        self.assertNotIn("New arrivals", html)
+
+    def test_website_studio_type_menu_uses_inline_category_buttons(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=cloud_bot.TELEGRAM_OWNER_IDS.copy().pop() if cloud_bot.TELEGRAM_OWNER_IDS else 1),
+            effective_message=message,
+        )
+        context = SimpleNamespace(user_data={})
+        with patch.object(cloud_bot, "is_telegram_owner", return_value=True):
+            result = asyncio.run(cloud_bot.build_start(update, context))
+        self.assertEqual(result, cloud_bot.STEP_TYPE)
+        markup = message.reply_text.await_args.kwargs["reply_markup"]
+        labels = [button.text for row in markup.inline_keyboard for button in row]
+        self.assertIn("🛍 Online Store", labels)
+        self.assertIn("✨ Create something custom", labels)
+        self.assertIn("📋 Paste a website prompt", labels)
 
     def test_invalid_custom_theme_colour_falls_back_safely(self):
         html = cloud_bot.render_interactive_webapp({

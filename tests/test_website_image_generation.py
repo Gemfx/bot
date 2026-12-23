@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from website_image_generation import generate_hero_image_data_uri
+from website_image_generation import generate_hero_image_data_uri, generate_logo_data_uri
 
 
 def make_png():
@@ -34,6 +34,23 @@ class WebsiteImageGenerationTests(unittest.TestCase):
     def test_generation_is_optional_without_api_key(self):
         with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False):
             self.assertIsNone(generate_hero_image_data_uri("Demo", "Description", "agency", "modern"))
+
+    def test_logo_generation_is_optional_without_api_key(self):
+        with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False):
+            self.assertIsNone(generate_logo_data_uri("Demo", "Description", "agency", "luxury"))
+
+    def test_logo_generation_returns_transparent_webp_data_uri(self):
+        output = io.BytesIO()
+        Image.new("RGBA", (64, 64), (20, 120, 80, 180)).save(output, format="PNG")
+        image_data = base64.b64encode(output.getvalue()).decode("ascii")
+        response = types.SimpleNamespace(output_image=types.SimpleNamespace(data=image_data, mime_type="image/png"))
+        fake_modules, calls = self._install_fake_genai(response)
+        with fake_modules, patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}):
+            result = generate_logo_data_uri("Demo", "Description", "agency", "luxury")
+        self.assertTrue(result.startswith("data:image/webp;base64,"))
+        decoded = base64.b64decode(result.split(",", 1)[1], validate=True)
+        self.assertEqual(Image.open(io.BytesIO(decoded)).format, "WEBP")
+        self.assertEqual(calls[0]["response_format"]["aspect_ratio"], "1:1")
 
     def test_interactions_api_image_is_returned_as_jpeg_data_uri(self):
         image_data = base64.b64encode(make_png()).decode("ascii")

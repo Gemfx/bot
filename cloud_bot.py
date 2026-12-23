@@ -30,7 +30,7 @@ from telegram.request import HTTPXRequest
 
 from telethon import TelegramClient
 from telethon.sessions import StringSession
-from website_image_generation import generate_hero_image_data_uri
+from website_image_generation import generate_hero_image_data_uri, generate_logo_data_uri
 import social_media_manager as social_manager
 from website_prompt_builder import parse_website_prompt
 
@@ -253,7 +253,7 @@ SITE_REQUEST_IDEMPOTENCY = {}
 COINGECKO_COIN_CATALOGUE = []
 COINGECKO_CATALOGUE_FETCHED_AT = 0
 
-STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME, STEP_STYLE, STEP_PROMPT, STEP_PROMPT_REVIEW, STEP_PROMPT_DETAILS = range(9)
+STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME, STEP_STYLE, STEP_PROMPT, STEP_PROMPT_REVIEW, STEP_PROMPT_DETAILS, STEP_ASSETS, STEP_GUIDED_DETAILS = range(11)
 
 DYNAMIC_CONFIG = {
     "polling_interval": 900,
@@ -298,15 +298,17 @@ async def lifespan(app: FastAPI):
         build_conv = ConversationHandler(
             entry_points=[CommandHandler(["build", "BUILD"], build_start)],
             states={
-                STEP_TYPE:  [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_type)],
-                STEP_TITLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_title)],
-                STEP_DESC:  [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_desc)],
-                STEP_ITEMS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
-                STEP_THEME: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_theme)],
-                STEP_STYLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_style)],
+                STEP_TYPE:  [CallbackQueryHandler(build_step_type, pattern=r"^builder:type:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_type)],
+                STEP_TITLE: [CallbackQueryHandler(build_step_title, pattern=r"^builder:title:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_title)],
+                STEP_DESC:  [CallbackQueryHandler(build_step_desc, pattern=r"^builder:desc:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_desc)],
+                STEP_ITEMS: [CallbackQueryHandler(build_item_callback, pattern=r"^bi:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_items)],
+                STEP_THEME: [CallbackQueryHandler(build_step_theme, pattern=r"^builder:theme:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_theme)],
+                STEP_STYLE: [CallbackQueryHandler(build_step_style, pattern=r"^builder:style:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_style)],
                 STEP_PROMPT: [MessageHandler(filters.Document.ALL, build_step_prompt_document), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt)],
                 STEP_PROMPT_REVIEW: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_review)],
                 STEP_PROMPT_DETAILS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_prompt_details)],
+                STEP_ASSETS: [MessageHandler(filters.PHOTO, build_step_asset_photo), MessageHandler(filters.Document.IMAGE, build_step_asset_document), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_assets)],
+                STEP_GUIDED_DETAILS: [MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_guided_details)],
             },
             fallbacks=[CommandHandler(["cancel", "CANCEL"], build_cancel)],
         )
@@ -955,20 +957,52 @@ def render_interactive_webapp(data: dict) -> str:
     contact_rows = []
     for label, key in (("Email", "email"), ("Phone", "phone"), ("WhatsApp", "whatsapp"), ("Address", "address"), ("Website", "website")):
         value = safe_text(contact_details.get(key), "", 240).strip()
-        if value:
-            contact_rows.append(f"<p><strong>{html_lib.escape(label)}:</strong> {html_lib.escape(value)}</p>")
+        if not value:
+            continue
+        escaped_value = html_lib.escape(value)
+        href = ""
+        if key == "email" and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+            href = "mailto:" + value
+        elif key == "phone" and re.fullmatch(r"[+0-9(). \-]{7,30}", value):
+            href = "tel:" + re.sub(r"[^+0-9]", "", value)
+        elif key == "whatsapp" and re.fullmatch(r"[+0-9(). \-]{7,30}", value):
+            digits = re.sub(r"\D", "", value)
+            if len(digits) >= 8:
+                href = "https://wa.me/" + digits
+        elif key == "website":
+            try:
+                parsed = urlparse(value)
+                if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
+                    href = value
+            except ValueError:
+                pass
+        display = f'<a href="{html_lib.escape(href, quote=True)}" target="_blank" rel="noopener noreferrer">{escaped_value}</a>' if href else escaped_value
+        contact_rows.append(f"<p><strong>{html_lib.escape(label)}:</strong> {display}</p>")
     social_links = contact_details.get("social_links") if isinstance(contact_details.get("social_links"), list) else []
     for link in social_links[:12]:
         value = safe_text(link, "", 240).strip()
         if value:
-            contact_rows.append(f"<p>{html_lib.escape(value)}</p>")
-    contact_html = "".join(contact_rows) or "<p>Public contact details have not been provided.</p>"
+            try:
+                parsed = urlparse(value)
+                if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
+                    contact_rows.append(f'<p><a href="{html_lib.escape(value, quote=True)}" target="_blank" rel="noopener noreferrer">{html_lib.escape(value)}</a></p>')
+            except ValueError:
+                continue
+    contact_html = "".join(contact_rows)
     forms_requested = data.get("forms_requested") is True
     safe_primary_cta = html_lib.escape(primary_cta)
     safe_secondary_cta = html_lib.escape(secondary_cta)
     safe_about_title = html_lib.escape(about_title)
     safe_about_text = html_lib.escape(about_text)
     safe_title = html_lib.escape(title)
+    logo_image = safe_text(data.get("logo_image"), "", 700000)
+    background_image = safe_text(data.get("background_image"), "", 700000)
+    def safe_image_data_uri(value):
+        return value if re.fullmatch(r"data:image/(?:webp|jpeg|png);base64,[A-Za-z0-9+/=]+", value or "") else ""
+    logo_image = safe_image_data_uri(logo_image)
+    background_image = safe_image_data_uri(background_image)
+    logo_html = f'<img class="brand-logo" src="{logo_image}" alt="{safe_title} logo">' if logo_image else '<span class="brand-mark" aria-hidden="true"></span>'
+    site_background_style = f"--site-background-image:url('{background_image}')" if background_image else "--site-background-image:none"
     safe_desc = html_lib.escape(desc)
     safe_eyebrow = html_lib.escape(eyebrow)
     safe_headline = html_lib.escape(headline)
@@ -994,12 +1028,9 @@ def render_interactive_webapp(data: dict) -> str:
         if name.strip():
             items.append({"name": safe_text(name, "Item", 100), "price": safe_text(price, "Explore", 50), "symbol": symbol, "id": asset_id, "category": category})
     if not items:
-        fallback = {
-            "store": ["Featured collection", "Everyday essentials", "New arrivals"],
-            "booking": ["Consultation", "Standard service", "Premium service"],
-            "crypto": [{"name":"Bitcoin","symbol":"BTC","id":"bitcoin"},{"name":"Ethereum","symbol":"ETH","id":"ethereum"}],
-        }
-        items = [{"name": str(x.get("name")), "price": "Explore", "symbol": str(x.get("symbol","")), "id": str(x.get("id",""))} if isinstance(x,dict) else {"name":x,"price":"Price on request","symbol":"","id":""} for x in fallback.get(app_type, ["Featured service", "Personal consultation", "Get in touch"])]
+        # Never present invented products, services, properties or events as real listings.
+        # An empty listing is preferable to fabricated business content.
+        items = []
     # Free category-matched Unsplash photography; CSS gradients remain as a fallback.
     photo_ids = {
         "store": ["photo-1523275335684-37898b6baf30", "photo-1542291026-7eec264c27ff", "photo-1529139574466-a303027c1d8b"],
@@ -1092,12 +1123,12 @@ def render_interactive_webapp(data: dict) -> str:
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{{--accent:{accent};--ink:#17201d;--muted:#69736e;--paper:#f6f7f4;--surface:#fff;--line:#e6eae6}}
-*{{box-sizing:border-box}}html{{scroll-behavior:smooth}}body{{margin:0;background:var(--paper);color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}}
+*{{box-sizing:border-box}}html{{scroll-behavior:smooth}}body{{margin:0;background-color:var(--paper);background-image:linear-gradient(180deg,color-mix(in srgb,var(--paper) 84%,transparent),color-mix(in srgb,var(--paper) 94%,transparent)),var(--site-background-image);background-size:cover;background-position:center;background-attachment:fixed;color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}}
 button,a{{font:inherit}}a{{color:inherit;text-decoration:none}}button{{cursor:pointer}}
 .announcement{{background:#17201d;color:#fff;text-align:center;padding:10px 16px;font-size:11px;letter-spacing:1.6px;text-transform:uppercase}}
 header{{background:#ffffffed;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:4;backdrop-filter:blur(14px)}}
 .nav{{max-width:1160px;margin:auto;padding:17px 24px;display:flex;align-items:center;justify-content:space-between;gap:20px;position:relative}}.mobile-menu-toggle{{display:none;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;padding:9px 12px;font:inherit;font-weight:750;cursor:pointer}}
-.brand{{font-size:20px;font-weight:850;letter-spacing:-.7px}}.brand-mark{{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--accent);margin-right:9px}}
+.brand{{font-size:20px;font-weight:850;letter-spacing:-.7px;display:inline-flex;align-items:center;gap:10px}}.brand-mark{{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--accent);margin-right:0}}.brand-logo{{width:auto;height:42px;max-width:150px;object-fit:contain;display:block}}
 .navlinks{{display:flex;gap:25px;font-size:12px;font-weight:700;color:#59635e}}.navlinks a:hover{{color:var(--accent)}}
 .nav-cta,.primary{{border:0;background:var(--accent);color:#fff;padding:12px 18px;border-radius:999px;font-weight:800;font-size:12px;box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 22%,transparent)}}
 .hero{{max-width:1160px;margin:auto;padding:76px 24px 58px;display:grid;grid-template-columns:1.05fr .95fr;gap:42px;align-items:center}}
@@ -1128,9 +1159,9 @@ h2{{font-size:clamp(28px,4vw,40px);letter-spacing:-1.5px;margin:0}}.section-sub{
 .card-art{{height:155px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 20%,white),#e9eee9);display:flex;align-items:center;justify-content:center;color:var(--accent);font-size:40px;font-weight:900}}
 .card-body{{padding:19px;display:flex;flex-direction:column;flex:1}}.card h3{{font-size:17px;letter-spacing:-.4px;margin:0 0 8px}}.card p{{font-size:12px;color:var(--muted);line-height:1.65;margin:0 0 18px;flex:1}}
 .card-foot{{display:flex;align-items:center;justify-content:space-between;gap:12px}}.price{{font-size:12px;font-weight:850}}.item-btn{{border:0;background:#17201d;color:#fff;padding:10px 14px;border-radius:999px;font-size:11px;font-weight:850}}
-.about{{max-width:1160px;margin:0 auto 70px;padding:0 24px}}.about-inner{{background:#17201d;color:#fff;border-radius:24px;padding:32px;display:grid;grid-template-columns:1fr auto;gap:25px;align-items:center}}
+.about{{max-width:1160px;margin:0 auto 70px;padding:0 24px}}.about-inner{{background-color:#17201d;background-image:linear-gradient(115deg,#17201deF,#17201db8),var(--site-background-image);background-size:cover;background-position:center;color:#fff;border-radius:24px;padding:32px;display:grid;grid-template-columns:1fr auto;gap:25px;align-items:center}}
 .about p{{color:#c3cec6;line-height:1.7;font-size:13px;max-width:700px}}.about .primary{{white-space:nowrap}}
-footer{{background:#121a16;color:white;padding:35px 24px}}.footer-inner{{max-width:1160px;margin:auto;display:flex;justify-content:space-between;gap:20px;align-items:center}}footer p{{color:#aeb9b1;font-size:12px;line-height:1.7;max-width:580px}}
+footer{{background-color:#121a16;background-image:linear-gradient(115deg,#121a16ed,#121a1699),var(--site-background-image);background-size:cover;background-position:center;color:white;padding:35px 24px}}.footer-inner{{max-width:1160px;margin:auto;display:flex;justify-content:space-between;gap:20px;align-items:center}}footer p{{color:#aeb9b1;font-size:12px;line-height:1.7;max-width:580px}}
 .overlay{{display:none;position:fixed;inset:0;background:#0008;z-index:8}}.overlay.open{{display:block}}.drawer{{position:fixed;right:0;top:0;height:100%;width:min(440px,100%);background:white;z-index:9;padding:25px;transform:translateX(105%);transition:transform .25s;overflow:auto}}.drawer.open{{transform:translateX(0)}}
 .drawer-head{{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:18px}}.drawer h3{{font-size:26px;margin:0}}.close{{border:0;background:none;font-size:26px}}
 .cart-line{{display:flex;justify-content:space-between;gap:10px;padding:16px 0;border-bottom:1px solid var(--line)}}.qty{{display:flex;align-items:center;gap:9px;margin-top:10px;flex-wrap:wrap}}.qty button{{border:1px solid var(--line);background:white;color:var(--ink);min-width:32px;height:32px;padding:0 9px;border-radius:9px;font-weight:800;cursor:pointer;transition:background .2s,border-color .2s}}.qty button:hover{{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,white)}}.qty button:disabled{{opacity:.55;cursor:not-allowed}}.qty span{{min-width:20px;text-align:center;font-weight:800;font-variant-numeric:tabular-nums}}.qty .secondary{{font-size:11px;font-weight:700;padding:0 10px;color:var(--muted)}}.checkout:disabled{{cursor:not-allowed;opacity:.55}}.checkout[aria-busy="true"]{{opacity:.75;cursor:wait}}.form-feedback{{min-height:1.4em;margin:8px 0;color:var(--muted);font-size:13px}}.form-feedback[data-state="error"]{{color:#b42318}}.form-feedback[data-state="success"]{{color:#16803c}}
@@ -1299,11 +1330,33 @@ body[data-animations="on"] .primary:hover,body[data-animations="on"] .nav-cta:ho
 .skip-link:focus{{top:12px}}
 :focus-visible{{outline:3px solid var(--accent);outline-offset:3px}}
 
-</style></head><body data-site-type="{app_type}" data-design-style="{design_style}" data-animations="{"on" if animations_enabled else "off"}">
+/* Selected art direction governs the complete page, not only listing cards. */
+:root{{--surface-raised:color-mix(in srgb,var(--surface) 94%,var(--accent));--section-space:clamp(54px,8vw,104px)}}
+body[data-design-style="minimalist"]{{--radius-card:8px;--shadow-soft:none}}
+body[data-design-style="minimalist"] .card,body[data-design-style="minimalist"] .experience-card{{box-shadow:none;border-radius:8px}}
+body[data-design-style="luxury"]{{--radius-card:5px;--shadow-soft:0 22px 65px #1b17120f}}
+body[data-design-style="luxury"] h1,body[data-design-style="luxury"] h2,body[data-design-style="luxury"] .brand{{font-family:Georgia,"Times New Roman",serif;font-weight:500;letter-spacing:-.035em}}
+body[data-design-style="luxury"] .primary,body[data-design-style="luxury"] .nav-cta{{border-radius:3px;letter-spacing:.08em;text-transform:uppercase}}
+body[data-design-style="corporate"]{{--radius-card:14px;--shadow-soft:0 12px 32px #17201d0a}}
+body[data-design-style="corporate"] h1,body[data-design-style="corporate"] h2{{letter-spacing:-.045em}}
+body[data-design-style="creative"]{{--radius-card:28px;--shadow-soft:0 20px 55px color-mix(in srgb,var(--accent) 12%,transparent)}}
+body[data-design-style="creative"] .hero-art,body[data-design-style="creative"] .about-inner{{border-radius:34px}}
+body[data-design-style="futuristic"]{{--paper:#0b1220;--ink:#edf5ff;--muted:#a5b6cb;--surface:#111d30;--line:#2a3d58;--radius-card:16px}}
+body[data-design-style="futuristic"] header{{background:#0d1728ed;border-color:#2a3d58}}
+body[data-design-style="futuristic"] .navlinks{{color:#c3d1e4}}
+body[data-design-style="futuristic"] .secondary{{background:#14233a;color:#edf5ff;border-color:#334963}}
+body[data-design-style="futuristic"] .announcement,body[data-design-style="futuristic"] footer{{background:#070d18}}
+body[data-design-style="elegant"]{{--radius-card:18px;--shadow-soft:0 18px 50px #17201d10}}
+body[data-design-style="elegant"] h1,body[data-design-style="elegant"] h2{{font-family:Georgia,"Times New Roman",serif;font-weight:500}}
+.hero-art{{background-image:linear-gradient(145deg,color-mix(in srgb,var(--accent) 22%,transparent),transparent),var(--site-background-image)}}
+.about-inner,footer{{background-image:linear-gradient(115deg,#17201ded,#17201d9c),var(--site-background-image)}}
+@media(prefers-reduced-motion:reduce){{*,*::before,*::after{{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}}}
+
+</style></head><body style="{site_background_style}" data-site-type="{app_type}" data-design-style="{design_style}" data-animations="{"on" if animations_enabled else "off"}">
 <a class="skip-link" href="#home">Skip to main content</a>
 <div class="announcement">A considered experience, made around you</div>
-<header><nav class="nav" id="siteNav" aria-label="Main navigation"><a class="brand" href="#home"><span class="brand-mark"></span>{safe_title}</a><div class="navlinks" id="siteNavLinks"><a href="#home">Home</a><a href="#offerings">{safe_section}</a><a href="#about">About</a><a href="#contact">Contact</a></div><div class="nav-tools"><button class="mobile-menu-toggle" id="mobileMenuToggle" type="button" aria-expanded="false" aria-controls="siteNavLinks" aria-label="Open navigation menu">☰ Menu</button><button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch colour theme">☾ Dark</button><button class="nav-cta" id="navAction">{'View bag' if app_type == 'store' else 'Get started'}</button></div></nav></header>
-<main id="home"><section class="hero"><div><div class="eyebrow">{safe_eyebrow}</div><h1>{safe_headline}</h1><p class="hero-copy">{safe_desc}</p><div class="hero-actions"><a class="primary" href="#offerings">{safe_primary_cta}</a><a class="secondary" href="#about">{safe_secondary_cta}</a></div></div><div class="hero-art"><img class="hero-photo" src="https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&amp;fit=crop&amp;w=1400&amp;q=85" alt="{safe_title} featured image" fetchpriority="high" referrerpolicy="no-referrer"><div class="hero-art-label">{safe_title}<br><span style="font-size:12px;font-weight:600;letter-spacing:1px">THOUGHTFULLY MADE · READY FOR YOU</span></div></div></section>
+<header><nav class="nav" id="siteNav" aria-label="Main navigation"><a class="brand" href="#home">{logo_html}<span>{safe_title}</span></a><div class="navlinks" id="siteNavLinks"><a href="#home">Home</a><a href="#offerings">{safe_section}</a><a href="#about">About</a><a href="#contact">Contact</a></div><div class="nav-tools"><button class="mobile-menu-toggle" id="mobileMenuToggle" type="button" aria-expanded="false" aria-controls="siteNavLinks" aria-label="Open navigation menu">☰ Menu</button><button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch colour theme">☾ Dark</button><button class="nav-cta" id="navAction">{'View bag' if app_type == 'store' else 'Get started'}</button></div></nav></header>
+<main id="home"><section class="hero"><div><div class="eyebrow">{safe_eyebrow}</div><h1>{safe_headline}</h1><p class="hero-copy">{safe_desc}</p><div class="hero-actions"><a class="primary" href="#offerings">{safe_primary_cta}</a><a class="secondary" href="#about">{safe_secondary_cta}</a></div></div><div class="hero-art"><img class="hero-photo" src="{html_lib.escape(image_urls[0], quote=True) if image_urls else 'https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&amp;fit=crop&amp;w=1400&amp;q=85'}" alt="{safe_title} featured image" fetchpriority="high" referrerpolicy="no-referrer"><div class="hero-art-label">{safe_title}<br><span style="font-size:12px;font-weight:600;letter-spacing:1px">THOUGHTFULLY MADE · READY FOR YOU</span></div></div></section>
 <section class="trust"><div>✦ Thoughtfully curated<span>Clear information and an easy experience.</span></div><div>◎ Made for people<span>Designed to work beautifully on mobile.</span></div><div>↗ Easy next steps<span>Send enquiries and requests directly.</span></div></section>
 {experience_html}
  <section class="section" id="offerings"><div class="section-head"><div><div class="eyebrow">DISCOVER</div><h2>{safe_section}</h2><p class="section-sub">{safe_subtitle}</p></div></div><div class="listing-tools"><div class="listing-controls"><input class="listing-search" id="itemSearch" type="search" placeholder="Search {safe_section.lower()}..." aria-label="Search listings" autocomplete="off"><select class="listing-sort" id="itemCategory" aria-label="Filter by category"><option value="all">All categories</option></select><select class="listing-sort" id="itemSort" aria-label="Sort listings"><option value="featured">Featured order</option><option value="az">Name: A to Z</option><option value="za">Name: Z to A</option><option value="price_low">Price: Low to high</option><option value="price_high">Price: High to low</option></select><button class="listing-sort" id="clearListingFilters" type="button">Clear filters</button></div><span class="listing-count" id="listingCount" aria-live="polite"></span></div><div class="grid" id="items"></div><div class="empty-results" id="emptyResults" role="status">No matching results. Try a different search.</div></section>
@@ -1828,21 +1881,29 @@ async def build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["build_data"] = {}
     context.user_data.pop("website_details_intake_done", None)
     context.user_data.pop("website_original_prompt", None)
-    keyboard = [
-        ["🛍 E-Commerce Store", "📅 Booking Website"],
-        ["🌐 Portfolio", "🏢 Business / Agency"],
-        ["🍽 Restaurant / Food", "🏠 Real Estate"],
-        ["🎓 Education / Courses", "🎟 Events / Tickets"],
-        ["💻 SaaS / Web App", "💪 Fitness / Wellness"],
-        ["📰 Blog / Magazine", "📈 Crypto / Staking"],
-        ["✨ Custom Website"],
-        ["📋 Paste a Website Prompt"],
+    type_options = [
+        ("🛍 Online Store", "store"), ("📅 Booking & Services", "booking"),
+        ("🌐 Portfolio", "portfolio"), ("🏢 Business / Agency", "agency"),
+        ("🍽 Restaurant", "restaurant"), ("🏠 Real Estate", "real_estate"),
+        ("🎓 Education", "education"), ("🎟 Events", "events"),
+        ("💻 SaaS / Web App", "saas"), ("💪 Fitness / Wellness", "fitness"),
+        ("📰 Blog / Magazine", "blog"), ("📈 Crypto", "crypto"),
     ]
-    await update.message.reply_text(
-        "🛠 **Interactive Mini-App Builder (Step 1 of 5)**\n\n"
-        "What kind of website or Mini-App do you want to create? Choose a category or build your own idea.\n"
-        "_(Send /cancel at any time to stop)_",
-        reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
+    keyboard = [
+        [InlineKeyboardButton(label, callback_data=f"builder:type:{kind}") for label, kind in type_options[index:index + 2]]
+        for index in range(0, len(type_options), 2)
+    ]
+    keyboard.extend([
+        [InlineKeyboardButton("✨ Create something custom", callback_data="builder:type:custom")],
+        [InlineKeyboardButton("📋 Paste a website prompt", callback_data="builder:type:prompt")],
+    ])
+    await update.effective_message.reply_text(
+        "✦ **WEBSITE STUDIO**\\n\\n"
+        "Let's create a complete digital experience. First, choose the kind of website you want. "
+        "Your design system, backgrounds, logo and page layouts will be applied across the entire website.\\n\\n"
+        "You can also paste a prompt prepared in ChatGPT, Claude, Gemini or another tool.\\n"
+        "_Owner workspace · Send /cancel at any time._",
+        reply_markup=InlineKeyboardMarkup(keyboard),
         parse_mode="Markdown"
     )
     return STEP_TYPE
@@ -1985,7 +2046,12 @@ async def build_step_prompt_review(update: Update, context: ContextTypes.DEFAULT
         if not isinstance(build_data, dict) or not build_data.get("title") or not build_data.get("desc"):
             await update.message.reply_text("Your website plan is missing required details. Please paste the prompt again.")
             return STEP_PROMPT
-        return await publish_built_site(update, context)
+        context.user_data["awaiting_asset_kind"] = "logo"
+        await update.message.reply_text(
+            "🖼️ Before building, upload your logo, choose Generate AI logo, or Skip logo. You can add a full-site background image next.",
+            reply_markup=ReplyKeyboardMarkup([["✨ Generate AI logo", "Skip logo"]], resize_keyboard=True, one_time_keyboard=True),
+        )
+        return STEP_ASSETS
     if choice == "📋 Paste a revised prompt":
         context.user_data["build_data"] = {}
         context.user_data.pop("website_details_intake_done", None)
@@ -2006,9 +2072,24 @@ async def build_step_prompt_review(update: Update, context: ContextTypes.DEFAULT
 
 
 async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chosen = (update.message.text or "").strip()
+    if update.callback_query:
+        await update.callback_query.answer()
+        raw_choice = (update.callback_query.data or "").rsplit(":", 1)[-1]
+        choice_labels = {
+            "store": "🛍 Online Store", "booking": "📅 Booking & Services",
+            "portfolio": "🌐 Portfolio", "agency": "🏢 Business / Agency",
+            "restaurant": "🍽 Restaurant", "real_estate": "🏠 Real Estate",
+            "education": "🎓 Education", "events": "🎟 Events",
+            "saas": "💻 SaaS / Web App", "fitness": "💪 Fitness / Wellness",
+            "blog": "📰 Blog / Magazine", "crypto": "📈 Crypto",
+            "custom": "✨ Custom Website", "prompt": "📋 Paste a Website Prompt",
+        }
+        chosen = choice_labels.get(raw_choice, "")
+        await update.callback_query.edit_message_text(f"Selected: {chosen}. Let's configure your website.")
+    else:
+        chosen = (update.effective_message.text or "").strip()
     if chosen == "📋 Paste a Website Prompt":
-        await update.message.reply_text(
+        await update.effective_message.reply_text(
             "📋 Paste your complete website prompt here. It can come from ChatGPT, Claude, Gemini, or anywhere else.\n\n"
             "I’ll turn it into a website plan for you to review before building.\n"
             "Please keep it between 20 and 50,000 characters. For prompts over Telegram’s message limit, attach a .txt or .md file. Send /cancel to stop.",
@@ -2016,7 +2097,7 @@ async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return STEP_PROMPT
     if not chosen or len(chosen) > 80:
-        await update.message.reply_text("Please enter a website category or idea using no more than 80 characters.")
+        await update.effective_message.reply_text("Please enter a website category or idea using no more than 80 characters.")
         return STEP_TYPE
     if context.user_data.get("awaiting_custom_type"):
         context.user_data["build_data"]["type"] = "custom"
@@ -2042,7 +2123,7 @@ async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
         app_type = next((kind for kind, words in mapping if any(word in text for word in words)), None)
         if "custom" in text:
             context.user_data["awaiting_custom_type"] = True
-            await update.message.reply_text("Describe your website idea (for example: travel platform, online community, job board, NGO, marketplace):", reply_markup=ReplyKeyboardRemove())
+            await update.effective_message.reply_text("Describe your website idea (for example: travel platform, online community, job board, NGO, marketplace):", reply_markup=ReplyKeyboardRemove())
             return STEP_TYPE
         if not app_type:
             app_type = "custom"
@@ -2066,9 +2147,18 @@ async def build_step_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "blog":["The Daily Edit","Open Notebook","The Perspective Journal","Modern Dispatch"],
         "custom":["The Foundry","Northstar Studio","Mosaic Collective","Goodroot"],
     }
-    keyboard = [[name] for name in title_options.get(app_type, title_options["custom"])]
-    keyboard.append(["✍️ Enter my own name"])
-    await update.message.reply_text(f"✏️ **Step 2 of 5: {label}**\n\nChoose a name idea or enter your own:", reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True), parse_mode="Markdown")
+    title_values = title_options.get(app_type, title_options["custom"])
+    context.user_data["title_option_values"] = title_values
+    keyboard = [
+        [InlineKeyboardButton(name, callback_data=f"builder:title:{index}")]
+        for index, name in enumerate(title_values)
+    ]
+    keyboard.append([InlineKeyboardButton("✍️ Enter my own name", callback_data="builder:title:custom")])
+    await update.effective_message.reply_text(
+        f"✏️ **Step 2 of 7: {label}**\n\nChoose a name direction or enter your own:",
+        reply_markup=InlineKeyboardMarkup(keyboard),
+        parse_mode="Markdown",
+    )
     return STEP_TITLE
 DESC_OPTIONS = {
     "store": [
@@ -2249,18 +2339,18 @@ def item_selection_keyboard(context):
     options = context.user_data.get("item_option_values", ITEM_OPTIONS.get(app_type, []))
     selected = set(context.user_data.get("item_selected", []))
     keyboard = []
-    row = []
-    for option in options:
-        mark = "☑️" if option in selected else "▫️"
-        row.append(f"{mark} {option}")
-        if len(row) == 2:
-            keyboard.append(row)
-            row = []
-    if row:
+    for index in range(0, len(options), 2):
+        row = []
+        for option_index in range(index, min(index + 2, len(options))):
+            option = options[option_index]
+            mark = "☑️" if option in selected else "＋"
+            row.append(InlineKeyboardButton(f"{mark} {option}", callback_data=f"bi:toggle:{option_index}"))
         keyboard.append(row)
-    keyboard.append(["✍️ Add my own", f"✅ Done selecting ({len(selected)})"])
-    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=False)
-
+    keyboard.append([
+        InlineKeyboardButton("✍️ Add my own", callback_data="bi:custom"),
+        InlineKeyboardButton(f"Done ({len(selected)})", callback_data="bi:done"),
+    ])
+    return InlineKeyboardMarkup(keyboard)
 
 async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -2313,37 +2403,76 @@ def theme_keyboard():
     names = list(THEME_PALETTES)
     keyboard = []
     for index in range(0, len(names), 2):
-        keyboard.append([f"🎨 {THEME_PALETTES[name]['label']}" for name in names[index:index + 2]])
-    keyboard.append(["🌈 Choose my own HEX colour"])
-    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=True)
+        keyboard.append([
+            InlineKeyboardButton(f"🎨 {THEME_PALETTES[name]['label']}", callback_data=f"builder:theme:{name}")
+            for name in names[index:index + 2]
+        ])
+    keyboard.append([InlineKeyboardButton("🌈 Custom HEX colour", callback_data="builder:theme:custom")])
+    return InlineKeyboardMarkup(keyboard)
 
 async def build_step_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chosen_title = (update.message.text or "").strip()
-    if chosen_title == "✍️ Enter my own name":
-        await update.message.reply_text("Type the name you want displayed on your Mini-App:", reply_markup=ReplyKeyboardRemove())
-        return STEP_TITLE
+    if update.callback_query:
+        await update.callback_query.answer()
+        raw = (update.callback_query.data or "").rsplit(":", 1)[-1]
+        if raw == "custom":
+            await update.callback_query.edit_message_text("Enter your website name.")
+            await update.effective_message.reply_text("Type the name you want displayed on your website:")
+            return STEP_TITLE
+        try:
+            index = int(raw)
+            options = context.user_data.get("title_option_values", [])
+            chosen_title = options[index] if 0 <= index < len(options) else ""
+        except (ValueError, IndexError):
+            chosen_title = ""
+        await update.callback_query.edit_message_text(f"Website name selected: {chosen_title}")
+    else:
+        chosen_title = (update.effective_message.text or "").strip()
+        if chosen_title == "✍️ Enter my own name":
+            await update.effective_message.reply_text("Type the name you want displayed on your website:", reply_markup=ReplyKeyboardRemove())
+            return STEP_TITLE
     if not chosen_title or len(chosen_title) > 100:
-        await update.message.reply_text("Please enter a website name between 1 and 100 characters.")
+        await update.effective_message.reply_text("Please enter a website name between 1 and 100 characters.")
         return STEP_TITLE
     context.user_data["build_data"]["title"] = chosen_title
     app_type = context.user_data["build_data"].get("type", "store")
-    keyboard = [[option] for option in DESC_OPTIONS.get(app_type, DESC_OPTIONS["custom"])]
-    keyboard.append(["✍️ Write my own description"])
-    await update.message.reply_text(
-        "📝 **Step 3 of 5: Description / Tagline**\n\nChoose a suggested description, or write your own:",
-        reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True),
-        parse_mode="Markdown"
+    desc_values = DESC_OPTIONS.get(app_type, DESC_OPTIONS["custom"])
+    context.user_data["desc_option_values"] = desc_values
+    keyboard = [
+        [InlineKeyboardButton(value[:58], callback_data=f"builder:desc:{index}")]
+        for index, value in enumerate(desc_values)
+    ]
+    keyboard.append([InlineKeyboardButton("✍️ Write my own description", callback_data="builder:desc:custom")])
+    await update.effective_message.reply_text(
+        "📝 **Step 3 of 7: Description / Tagline**\n\nChoose a direction or write your own:",
+        reply_markup=InlineKeyboardMarkup(keyboard),
+        parse_mode="Markdown",
     )
     return STEP_DESC
 
+
 async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chosen = (update.message.text or "").strip()
-    if chosen == "✍️ Write my own description":
-        context.user_data["awaiting_custom_desc"] = True
-        await update.message.reply_text("Type your own description or tagline:", reply_markup=ReplyKeyboardRemove())
-        return STEP_DESC
+    if update.callback_query:
+        await update.callback_query.answer()
+        raw = (update.callback_query.data or "").rsplit(":", 1)[-1]
+        if raw == "custom":
+            await update.callback_query.edit_message_text("Write your website description.")
+            await update.effective_message.reply_text("Type your own description or tagline:")
+            return STEP_DESC
+        try:
+            index = int(raw)
+            options = context.user_data.get("desc_option_values", [])
+            chosen = options[index] if 0 <= index < len(options) else ""
+        except (ValueError, IndexError):
+            chosen = ""
+        await update.callback_query.edit_message_text("Website description selected.")
+    else:
+        chosen = (update.effective_message.text or "").strip()
+        if chosen == "✍️ Write my own description":
+            context.user_data["awaiting_custom_desc"] = True
+            await update.effective_message.reply_text("Type your own description or tagline:", reply_markup=ReplyKeyboardRemove())
+            return STEP_DESC
     if not chosen or len(chosen) > 500:
-        await update.message.reply_text("Please enter a description between 1 and 500 characters.")
+        await update.effective_message.reply_text("Please enter a description between 1 and 500 characters.")
         return STEP_DESC
     context.user_data["build_data"]["desc"] = chosen
     context.user_data["awaiting_custom_desc"] = False
@@ -2359,7 +2488,7 @@ async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data["coin_catalogue"] = catalogue
             context.user_data["coin_selected"] = set()
             context.user_data["coin_page"] = 0
-            await update.message.reply_text(
+            await update.effective_message.reply_text(
                 f"🪙 **Step 4 of 5: Choose Crypto Assets**\n\nCoinGecko returned {len(catalogue):,} supported coins and tokens. Select individual assets, or choose **Select All Supported Coins**. Browse using the page buttons.",
                 reply_markup=crypto_coin_keyboard(context),
                 parse_mode="Markdown"
@@ -2374,7 +2503,7 @@ async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
         options = ITEM_OPTIONS.get(app_type, ["Featured service", "About us", "Contact", "Our story", "Why choose us", "Get started"])
     context.user_data["item_selected"] = []
     context.user_data["item_option_values"] = options
-    await update.message.reply_text(
+    await update.effective_message.reply_text(
         f"📦 **Step 4 of 5: {step_label}**\n\nTap as many suggestions as you want. Choose **Add my own** to type your own entries, or **Done selecting** to continue.",
         reply_markup=item_selection_keyboard(context),
         parse_mode="Markdown"
@@ -2583,45 +2712,52 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def design_style_keyboard():
     labels = [
-        ("minimalist", "Minimalist"),
-        ("luxury", "Luxury"),
-        ("modern", "Modern"),
-        ("corporate", "Corporate"),
-        ("creative", "Creative"),
-        ("futuristic", "Futuristic"),
+        ("minimalist", "Minimalist"), ("luxury", "Luxury"),
+        ("modern", "Modern"), ("corporate", "Corporate"),
+        ("creative", "Creative"), ("futuristic", "Futuristic"),
         ("elegant", "Elegant"),
     ]
-    keyboard = []
-    for index in range(0, len(labels), 2):
-        keyboard.append([f"✨ {label}" for _, label in labels[index:index + 2]])
-    keyboard.append(["Use default motion effects"])
-    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=True)
+    keyboard = [
+        [InlineKeyboardButton(f"✨ {label}", callback_data=f"builder:style:{value}") for value, label in labels[index:index + 2]]
+        for index in range(0, len(labels), 2)
+    ]
+    return InlineKeyboardMarkup(keyboard)
 
 
 async def build_step_theme(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chosen = (update.message.text or "").strip()
     build_data = context.user_data.get("build_data", {})
-    if chosen == "🌈 Choose my own HEX colour":
-        context.user_data["awaiting_custom_hex"] = True
-        await update.message.reply_text("Enter a HEX colour such as #FF6B6B or #123ABC:", reply_markup=ReplyKeyboardRemove())
-        return STEP_THEME
-    if context.user_data.get("awaiting_custom_hex"):
-        if not re.fullmatch(r"#[0-9a-fA-F]{6}", chosen):
-            await update.message.reply_text("That HEX colour is invalid. Enter six digits after #, for example #FF6B6B.")
+    if update.callback_query:
+        await update.callback_query.answer()
+        action = (update.callback_query.data or "").rsplit(":", 1)[-1]
+        await update.callback_query.edit_message_text("Colour selection")
+        if action == "custom":
+            context.user_data["awaiting_custom_hex"] = True
+            await update.effective_message.reply_text("Enter a HEX colour such as #FF6B6B or #123ABC:")
             return STEP_THEME
-        build_data["theme_hex"] = chosen
-        build_data["theme"] = "custom"
-        context.user_data["awaiting_custom_hex"] = False
-    else:
-        theme = next((key for key, value in THEME_PALETTES.items() if value["label"].lower() in chosen.lower()), None)
-        if not theme:
-            await update.message.reply_text("Please choose one of the displayed colours or enter your own HEX colour.")
+        if action not in THEME_PALETTES:
+            await update.effective_message.reply_text("Please choose one of the available colour options.")
             return STEP_THEME
-        build_data["theme"] = theme
+        build_data["theme"] = action
         build_data.pop("theme_hex", None)
-    await update.message.reply_text(
-        "✨ Step 6 of 6: Choose a design style. Visitors can switch between light and dark mode on the finished website.",
-        reply_markup=design_style_keyboard()
+    else:
+        chosen = (update.effective_message.text or "").strip()
+        if context.user_data.get("awaiting_custom_hex"):
+            if not re.fullmatch(r"#[0-9a-fA-F]{6}", chosen):
+                await update.effective_message.reply_text("That HEX colour is invalid. Enter six digits after #, for example #FF6B6B.")
+                return STEP_THEME
+            build_data["theme_hex"] = chosen
+            build_data["theme"] = "custom"
+            context.user_data["awaiting_custom_hex"] = False
+        else:
+            theme = next((key for key, value in THEME_PALETTES.items() if value["label"].lower() in chosen.lower()), None)
+            if not theme:
+                await update.effective_message.reply_text("Please choose one of the displayed colours or enter your own HEX colour.")
+                return STEP_THEME
+            build_data["theme"] = theme
+            build_data.pop("theme_hex", None)
+    await update.effective_message.reply_text(
+        "✨ Step 6 of 7: Choose the overall visual direction. This applies across the whole website—not only the cards.",
+        reply_markup=design_style_keyboard(),
     )
     return STEP_STYLE
 
@@ -2637,6 +2773,18 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
     user_id = update.effective_user.id
     try:
         site_id = f"app_{uuid.uuid4().hex[:8]}"
+        if build_data.get("generate_logo") and not build_data.get("logo_image"):
+            generated_logo = await asyncio.to_thread(
+                generate_logo_data_uri,
+                build_data.get("title", "Business website"),
+                build_data.get("desc", ""),
+                build_data.get("type", "custom"),
+                build_data.get("design_style", "modern"),
+            )
+            if generated_logo:
+                build_data["logo_image"] = generated_logo
+            else:
+                print("[!] AI logo was unavailable; continuing without a generated logo.")
         generated_image = await asyncio.to_thread(
             generate_hero_image_data_uri,
             build_data.get("title", "Business website"),
@@ -2718,26 +2866,173 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
     return ConversationHandler.END
 
 async def build_step_style(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chosen = (update.message.text or "").strip().lower()
-    labels = {
-        "✨ minimalist": "minimalist",
-        "✨ luxury": "luxury",
-        "✨ modern": "modern",
-        "✨ corporate": "corporate",
-        "✨ creative": "creative",
-        "✨ futuristic": "futuristic",
-        "✨ elegant": "elegant",
-    }
-    if chosen == "use default motion effects":
-        context.user_data["build_data"]["design_style"] = "modern"
-        context.user_data["build_data"]["animations"] = True
-    elif chosen in labels:
-        context.user_data["build_data"]["design_style"] = labels[chosen]
-        context.user_data["build_data"]["animations"] = True
+    if update.callback_query:
+        await update.callback_query.answer()
+        chosen = (update.callback_query.data or "").rsplit(":", 1)[-1].lower()
+        await update.callback_query.edit_message_text("Design direction selected: " + chosen.title())
+        style = chosen
     else:
-        await update.message.reply_text("Please select one of the seven design styles shown.")
+        chosen = (update.effective_message.text or "").strip().lower()
+        labels = {
+            "✨ minimalist": "minimalist", "✨ luxury": "luxury",
+            "✨ modern": "modern", "✨ corporate": "corporate",
+            "✨ creative": "creative", "✨ futuristic": "futuristic",
+            "✨ elegant": "elegant", "use default motion effects": "modern",
+        }
+        style = labels.get(chosen)
+    if style not in {"minimalist", "luxury", "modern", "corporate", "creative", "futuristic", "elegant"}:
+        await update.effective_message.reply_text("Please select one of the seven design directions.")
         return STEP_STYLE
-    return await publish_built_site(update, context)
+    context.user_data["build_data"]["design_style"] = style
+    context.user_data["build_data"]["animations"] = True
+    await update.effective_message.reply_text(
+        "📝 **Your website content**\\n\\nBefore the visual assets, share what should appear in the About section and any public contact details you want displayed. You can write naturally, or use labels such as About:, Email:, Phone/WhatsApp:, Address:, Website: and Social links:. Type skip if you do not want to add these now.",
+        reply_markup=ReplyKeyboardRemove(),
+        parse_mode="Markdown",
+    )
+    return STEP_GUIDED_DETAILS
+
+
+async def build_step_guided_details(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        await update.effective_message.reply_text("Website content intake is available to the bot owner only.")
+        return ConversationHandler.END
+    notes = (update.effective_message.text or "").strip()
+    if not notes:
+        await update.effective_message.reply_text("Please share the About/contact details or type skip.")
+        return STEP_GUIDED_DETAILS
+    build_data = context.user_data.setdefault("build_data", {})
+    if notes.casefold() not in {"skip", "none", "no"}:
+        import re
+        lines = [line.strip() for line in notes.splitlines() if line.strip()]
+        about_lines = []
+        contact = {}
+        social_links = []
+        for line in lines:
+            label, sep, value = line.partition(":")
+            key = label.strip().lower()
+            value = value.strip()
+            if not sep:
+                about_lines.append(line)
+            elif key in {"about", "about us", "our story", "mission", "background"}:
+                about_lines.append(value)
+            elif key in {"email", "e-mail"} and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+                contact["email"] = value[:240]
+            elif key in {"phone", "telephone", "whatsapp", "phone/whatsapp"} and re.search(r"\+?[0-9][0-9\s().-]{6,}[0-9]", value):
+                contact["whatsapp" if "whatsapp" in key else "phone"] = value[:240]
+            elif key in {"address", "office address", "location"} and value:
+                contact["address"] = value[:240]
+            elif key in {"website", "url"} and value.startswith(("https://", "http://")):
+                contact["website"] = value[:240]
+            elif key in {"social", "social links", "instagram", "facebook", "linkedin", "tiktok", "x"} and value:
+                social_links.extend(re.findall(r"https?://[^\s,]+", value)[:8])
+            else:
+                about_lines.append(line)
+        if not about_lines:
+            # If the owner wrote a free-form response, preserve it as About copy.
+            about_lines = [line for line in lines if not re.match(r"^(email|e-mail|phone|telephone|whatsapp|address|office address|location|website|url|social links?)\s*:", line, re.I)]
+        build_data["about_text"] = " ".join(about_lines)[:1200]
+        if social_links:
+            contact["social_links"] = social_links[:12]
+        build_data["contact_details"] = contact
+    context.user_data["awaiting_asset_kind"] = "logo"
+    await update.effective_message.reply_text(
+        "🖼️ **Brand assets — optional**\\n\\nUpload your logo first, or choose Generate AI logo / Skip logo. Then you can upload a background image for the whole website, including About and Contact.",
+        reply_markup=ReplyKeyboardMarkup([["✨ Generate AI logo", "Skip logo"], ["Skip background", "🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True),
+        parse_mode="Markdown",
+    )
+    return STEP_ASSETS
+
+
+async def _finish_builder_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.effective_message.reply_text(
+        "Upload a background image for the website (including About and Contact), or choose Skip background / Build website.",
+        reply_markup=ReplyKeyboardMarkup([["Skip background"], ["🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True),
+    )
+    context.user_data["awaiting_asset_kind"] = "background"
+    return STEP_ASSETS
+
+
+async def _save_builder_image(update: Update, context: ContextTypes.DEFAULT_TYPE, telegram_file):
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        await update.effective_message.reply_text("Website assets can only be uploaded by the bot owner.")
+        return ConversationHandler.END
+    if telegram_file.file_size and telegram_file.file_size > 8 * 1024 * 1024:
+        await update.effective_message.reply_text("Please upload an image smaller than 8 MB.")
+        return STEP_ASSETS
+    kind = context.user_data.get("awaiting_asset_kind", "logo")
+    try:
+        raw = await telegram_file.download_as_bytearray()
+        from PIL import Image
+        import io
+        with Image.open(io.BytesIO(bytes(raw))) as source:
+            source.load()
+            if source.width < 64 or source.height < 64:
+                raise ValueError("Image is too small")
+            image = source.copy()
+        image.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
+        output = io.BytesIO()
+        if kind == "logo":
+            image = image.convert("RGBA")
+            image.save(output, format="WEBP", quality=88, method=6)
+            mime = "image/webp"
+        else:
+            image = image.convert("RGB")
+            image.save(output, format="JPEG", quality=82, optimize=True, progressive=True)
+            mime = "image/jpeg"
+        encoded = base64.b64encode(output.getvalue()).decode("ascii")
+        if len(encoded) > 650000:
+            raise ValueError("Image remains too large after compression")
+        context.user_data.setdefault("build_data", {})["logo_image" if kind == "logo" else "background_image"] = f"data:{mime};base64,{encoded}"
+    except Exception as exc:
+        print(f"[!] Website {kind} upload rejected: {type(exc).__name__}")
+        await update.effective_message.reply_text("I couldn't use that image. Please try a JPG, PNG or WEBP image.")
+        return STEP_ASSETS
+
+    if kind == "logo":
+        await update.effective_message.reply_text("✅ Logo uploaded.")
+        return await _finish_builder_assets(update, context)
+    await update.effective_message.reply_text(
+        "✅ Website background uploaded. It will be applied across the site, including About and Contact.",
+        reply_markup=ReplyKeyboardMarkup([["🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True),
+    )
+    context.user_data["awaiting_asset_kind"] = "done"
+    return STEP_ASSETS
+
+
+async def build_step_asset_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    photos = update.effective_message.photo or []
+    if not photos:
+        await update.effective_message.reply_text("Please upload an image.")
+        return STEP_ASSETS
+    return await _save_builder_image(update, context, await photos[-1].get_file())
+
+
+async def build_step_asset_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    document = update.effective_message.document
+    if not document or not (document.mime_type or "").startswith("image/"):
+        await update.effective_message.reply_text("Please upload an image file (JPG, PNG or WEBP).")
+        return STEP_ASSETS
+    return await _save_builder_image(update, context, await document.get_file())
+
+
+async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    choice = (update.effective_message.text or "").strip()
+    build_data = context.user_data.setdefault("build_data", {})
+    if choice == "✨ Generate AI logo":
+        build_data["generate_logo"] = True
+        await update.effective_message.reply_text("✨ AI logo generation selected. I'll create a logo concept using your website name and type.")
+        return await _finish_builder_assets(update, context)
+    if choice == "Skip logo":
+        return await _finish_builder_assets(update, context)
+    if choice == "Skip background":
+        context.user_data["awaiting_asset_kind"] = "done"
+        await update.effective_message.reply_text("No background image selected. Your colour and design system will still apply throughout the site.", reply_markup=ReplyKeyboardMarkup([["🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True))
+        return STEP_ASSETS
+    if choice == "🚀 Build website":
+        return await publish_built_site(update, context)
+    await update.effective_message.reply_text("Upload an image, or choose Generate AI logo, Skip logo, Skip background or Build website.")
+    return STEP_ASSETS
 
 
 async def build_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
