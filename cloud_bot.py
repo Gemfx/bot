@@ -2498,8 +2498,8 @@ async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data["awaiting_custom_desc"] = True
             await update.effective_message.reply_text("Type your own description or tagline:", reply_markup=ReplyKeyboardRemove())
             return STEP_DESC
-    if not chosen or len(chosen) > 500:
-        await update.effective_message.reply_text("Please enter a description between 1 and 500 characters.")
+    if not chosen or len(chosen) > 5000:
+        await update.effective_message.reply_text("Please enter a description between 1 and 5,000 characters.")
         return STEP_DESC
     context.user_data["build_data"]["desc"] = chosen
     context.user_data["awaiting_custom_desc"] = False
