@@ -95,7 +95,8 @@ async def access_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     message = update.effective_message
     text = (message.text or "").strip() if message else ""
-    if text.split(maxsplit=1)[0].split("@", 1)[0].lower() == "/start" if text else False:
+    is_start_command = bool(text and text.split(maxsplit=1)[0].split("@", 1)[0].lower() == "/start")
+    if is_start_command:
         try:
             record, created = await asyncio.to_thread(
                 access_control.request_access, "telegram", user.id,
