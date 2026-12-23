@@ -86,7 +86,7 @@ class GuidedWebsiteDetailsTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import AsyncMock
 
         message = SimpleNamespace(
-            text="About: We design thoughtful spaces.\\nEmail: hello@example.com\\nPhone/WhatsApp: +234 801 234 5678\\nAddress: 12 Example Road\\nSocial links: https://instagram.com/example",
+            text="About: We design thoughtful spaces.\nEmail: hello@example.com\nPhone/WhatsApp: +234 801 234 5678\nAddress: 12 Example Road\nSocial links: https://instagram.com/example",
             reply_text=AsyncMock(),
         )
         update = SimpleNamespace(
