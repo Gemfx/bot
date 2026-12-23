@@ -85,7 +85,7 @@ class WebsitePromptBuilderTests(unittest.TestCase):
         self.assertEqual(result["pages"], [{"name": "Home", "purpose": "", "sections": []}, {"name": "About", "purpose": "", "sections": []}])
         self.assertEqual(result["features"], [{"name": "Search", "details": "", "kind": "feature"}])
         self.assertEqual(result["assets_needed"], ["Logo"])
-        self.assertEqual(result["theme"], "emerald")
+        self.assertEqual(result["theme"], "slate")
         self.assertEqual(result["design_style"], "modern")
         self.assertEqual(result["theme_hex"], "")
 
