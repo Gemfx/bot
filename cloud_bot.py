@@ -3698,7 +3698,7 @@ async def tg_crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = " ".join(context.args or []).strip()
     if not query:
         return await update.effective_message.reply_text(
-            "💹 Send a cryptocurrency name, ticker or CoinGecko ID.\\n"
+            "💹 Send a cryptocurrency name, ticker or CoinGecko ID.\n"
             "Examples: /crypto btc, /crypto ethereum, /crypto shib"
         )
     status = await update.effective_message.reply_text("🔎 Searching the cryptocurrency catalogue…")
