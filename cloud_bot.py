@@ -957,13 +957,37 @@ def render_interactive_webapp(data: dict) -> str:
     contact_rows = []
     for label, key in (("Email", "email"), ("Phone", "phone"), ("WhatsApp", "whatsapp"), ("Address", "address"), ("Website", "website")):
         value = safe_text(contact_details.get(key), "", 240).strip()
-        if value:
-            contact_rows.append(f"<p><strong>{html_lib.escape(label)}:</strong> {html_lib.escape(value)}</p>")
+        if not value:
+            continue
+        escaped_value = html_lib.escape(value)
+        href = ""
+        if key == "email" and re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", value):
+            href = "mailto:" + value
+        elif key == "phone" and re.fullmatch(r"[+0-9(). \\-]{7,30}", value):
+            href = "tel:" + re.sub(r"[^+0-9]", "", value)
+        elif key == "whatsapp" and re.fullmatch(r"[+0-9(). \\-]{7,30}", value):
+            digits = re.sub(r"\\D", "", value)
+            if len(digits) >= 8:
+                href = "https://wa.me/" + digits
+        elif key == "website":
+            try:
+                parsed = urlparse(value)
+                if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
+                    href = value
+            except ValueError:
+                pass
+        display = f'<a href="{html_lib.escape(href, quote=True)}" target="_blank" rel="noopener noreferrer">{escaped_value}</a>' if href else escaped_value
+        contact_rows.append(f"<p><strong>{html_lib.escape(label)}:</strong> {display}</p>")
     social_links = contact_details.get("social_links") if isinstance(contact_details.get("social_links"), list) else []
     for link in social_links[:12]:
         value = safe_text(link, "", 240).strip()
         if value:
-            contact_rows.append(f"<p>{html_lib.escape(value)}</p>")
+            try:
+                parsed = urlparse(value)
+                if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
+                    contact_rows.append(f'<p><a href="{html_lib.escape(value, quote=True)}" target="_blank" rel="noopener noreferrer">{html_lib.escape(value)}</a></p>')
+            except ValueError:
+                continue
     contact_html = "".join(contact_rows)
     forms_requested = data.get("forms_requested") is True
     safe_primary_cta = html_lib.escape(primary_cta)
