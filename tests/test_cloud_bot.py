@@ -235,6 +235,42 @@ class MiniAppSafetyTests(unittest.TestCase):
 
 
 class MiniAppDesignUpgradeTests(unittest.TestCase):
+    def test_website_categories_receive_distinct_experience_sections(self):
+        expected = {
+            "store": "THE COLLECTION",
+            "booking": "THE BOOKING EXPERIENCE",
+            "crypto": "DIGITAL ASSET OVERVIEW",
+            "portfolio": "SELECTED WORK",
+            "agency": "HOW THE WORK COMES TOGETHER",
+            "restaurant": "MENU &amp; EXPERIENCE",
+            "real_estate": "PROPERTY DISCOVERY",
+            "education": "LEARNING PATHWAYS",
+            "events": "EVENT GUIDE",
+            "saas": "PLATFORM OVERVIEW",
+            "fitness": "PROGRAMMES &amp; SERVICES",
+            "blog": "THE EDITORIAL",
+            "custom": "SITE OVERVIEW",
+        }
+        for site_type, heading in expected.items():
+            with self.subTest(site_type=site_type):
+                html = cloud_bot.render_interactive_webapp({"type": site_type})
+                self.assertIn('class="experience experience-' + site_type + '"', html)
+                self.assertIn(heading, html)
+                self.assertIn('id="experience"', html)
+
+    def test_experience_section_uses_blueprint_features_and_escapes_content(self):
+        html = cloud_bot.render_interactive_webapp({
+            "type": "saas",
+            "features": [
+                {"name": "<script>Injected</script>", "details": "Owner-requested feature", "kind": "feature"}
+            ],
+        })
+        self.assertIn("&lt;script&gt;Injected&lt;/script&gt;", html)
+        self.assertNotIn("<script>Injected</script>", html)
+        self.assertIn("Owner-requested feature", html)
+        self.assertIn("PLATFORM OVERVIEW", html)
+
+
     def test_supported_design_styles_are_applied(self):
         for style in ("minimalist", "luxury", "modern", "corporate", "creative", "futuristic", "elegant"):
             with self.subTest(style=style):
