@@ -1013,7 +1013,9 @@ def render_interactive_webapp(data: dict) -> str:
     logo_image = safe_image_data_uri(logo_image)
     background_image = safe_image_data_uri(background_image)
     logo_html = f'<img class="brand-logo" src="{logo_image}" alt="{safe_title} logo">' if logo_image else '<span class="brand-mark" aria-hidden="true"></span>'
-    favicon_html = f'<link rel="icon" type="image/png" href="{logo_image}">' if logo_image.startswith("data:image/png;") else ""
+    favicon_image = safe_text(data.get("favicon_image"), "", 250000)
+    favicon_image = safe_image_data_uri(favicon_image)
+    favicon_html = f'<link rel="icon" type="image/png" href="{favicon_image}">' if favicon_image.startswith("data:image/png;") else ""
     site_background_style = f"--site-background-image:url('{background_image}')" if background_image else "--site-background-image:none"
     safe_desc = html_lib.escape(desc)
     safe_eyebrow = html_lib.escape(eyebrow)
@@ -3156,7 +3158,10 @@ async def _generate_logo_preview(update: Update, context: ContextTypes.DEFAULT_T
         candidates.append(result)
         context.user_data["logo_candidates"] = candidates[-6:]
         index = len(context.user_data["logo_candidates"]) - 1
-        await status.delete()
+        try:
+            await status.delete()
+        except Exception:
+            pass
         filename = re.sub(r"[^A-Za-z0-9_-]+", "-", brief.get("brand_name", "brand")).strip("-") or "brand"
         photo = io.BytesIO(result["png_bytes"])
         photo.name = filename + "-logo-concept-" + str(index + 1) + ".png"
@@ -3204,6 +3209,7 @@ async def build_logo_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             return STEP_ASSETS
         data = context.user_data.setdefault("build_data", {})
         data["logo_image"] = selected["data_uri"]
+        data["favicon_image"] = selected.get("favicon_data_uri", selected["data_uri"])
         data["generate_logo"] = False
         data["logo_source"] = "gemini"
         context.user_data["selected_logo_png"] = selected["png_bytes"]
