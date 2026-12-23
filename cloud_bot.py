@@ -20,6 +20,7 @@ from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, Response
 from telegram import Update, BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.ext import (
     ApplicationBuilder,
+    ApplicationHandlerStop,
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
@@ -33,6 +34,7 @@ from telethon import TelegramClient
 from telethon.sessions import StringSession
 from website_image_generation import generate_hero_image_data_uri, generate_logo_data_uri, generate_logo_asset
 import social_media_manager as social_manager
+import access_control
 from website_prompt_builder import parse_website_prompt
 from website_design_engine import extract_site_route_manifest, render_blueprint_site_page, render_designed_website, website_quality_audit
 
@@ -74,6 +76,111 @@ if os.getenv("TELEGRAM_OWNER_ID", "").strip():
 
 def is_telegram_owner(user_id) -> bool:
     return bool(user_id is not None and TELEGRAM_OWNER_IDS and str(user_id) in TELEGRAM_OWNER_IDS)
+
+async def access_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Block every unapproved Telegram interaction before feature handlers run."""
+    user = update.effective_user
+    if not user or is_telegram_owner(user.id):
+        return
+    message = update.effective_message
+    text = (message.text or "").strip() if message else ""
+    if text.split(maxsplit=1)[0].split("@", 1)[0].lower() == "/start" if text else False:
+        try:
+            record, created = await asyncio.to_thread(
+                access_control.request_access, "telegram", user.id,
+                user.full_name, user.username or ""
+            )
+            if record.get("status") == "approved":
+                await message.reply_text("Your access is already approved. Send /help to get started.")
+            else:
+                await message.reply_text("🔐 Your access request is pending owner approval. I'll let you know when it is approved.")
+                if created:
+                    keyboard = InlineKeyboardMarkup([[
+                        InlineKeyboardButton("Approve", callback_data=f"access:approve:{record['request_id']}"),
+                        InlineKeyboardButton("Reject", callback_data=f"access:reject:{record['request_id']}"),
+                    ]])
+                    notice = (
+                        "🔔 NEW BOT ACCESS REQUEST\\n"
+                        f"Name: {user.full_name}\\nUsername: @{user.username or 'not set'}\\n"
+                        f"Telegram ID: {user.id}\\nRequest: {record['request_id']}"
+                    )
+                    for owner_id in TELEGRAM_OWNER_IDS:
+                        try:
+                            await context.bot.send_message(chat_id=int(owner_id), text=notice, reply_markup=keyboard)
+                        except Exception as exc:
+                            print(f"[!] Access request notification failed for Telegram owner {owner_id}: {exc}")
+        except Exception as exc:
+            print(f"[!] Telegram access request could not be saved: {exc}")
+            await message.reply_text("Access requests are temporarily unavailable. Please try again later.")
+        raise ApplicationHandlerStop
+    try:
+        record = await asyncio.to_thread(access_control.get_access, "telegram", user.id)
+    except Exception as exc:
+        print(f"[!] Telegram access check failed closed: {exc}")
+        if message:
+            await message.reply_text("Access verification is temporarily unavailable. Please try again later.")
+        elif update.callback_query:
+            await update.callback_query.answer("Access verification unavailable.", show_alert=True)
+        raise ApplicationHandlerStop
+    if record.get("status") != "approved":
+        if message:
+            await message.reply_text("🔒 This bot is invite-only. Send /start to request access.")
+        elif update.callback_query:
+            await update.callback_query.answer("Access pending approval.", show_alert=True)
+        raise ApplicationHandlerStop
+
+
+async def access_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id if update.effective_user else None
+    if not is_telegram_owner(user_id):
+        return await update.effective_message.reply_text("Owner-only command.")
+    try:
+        pending = await asyncio.to_thread(access_control.list_pending)
+    except Exception as exc:
+        print(f"[!] Could not list access requests: {exc}")
+        return await update.effective_message.reply_text("Access store unavailable. Check Supabase Storage configuration.")
+    if not pending:
+        return await update.effective_message.reply_text("There are no pending access requests.")
+    lines = ["PENDING ACCESS REQUESTS"]
+    for item in pending[:30]:
+        lines.append(f"• {item.get('request_id')} | {item.get('platform')} | {item.get('display_name') or 'User'} | ID: {item.get('user_id')}")
+    await update.effective_message.reply_text("\\n".join(lines))
+
+
+async def access_decision_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if not is_telegram_owner(update.effective_user.id if update.effective_user else None):
+        await query.answer("Owner-only action.", show_alert=True)
+        return
+    parts = (query.data or "").split(":")
+    if len(parts) != 3 or parts[1] not in ("approve", "reject"):
+        await query.answer("Invalid request.")
+        return
+    decision = "approved" if parts[1] == "approve" else "rejected"
+    try:
+        record = await asyncio.to_thread(access_control.decide_access, parts[2], decision, query.from_user.id)
+    except Exception as exc:
+        print(f"[!] Access decision could not be saved: {exc}")
+        await query.answer("Access store unavailable.", show_alert=True)
+        return
+    if not record:
+        await query.answer("Request not found or already handled.", show_alert=True)
+        return
+    await query.answer(f"User {decision}.")
+    await query.edit_message_text(
+        f"Access {decision}: {record.get('display_name') or 'User'} "
+        f"({record.get('platform')} ID {record.get('user_id')})."
+    )
+    if record.get("platform") == "telegram" and tg_app_global:
+        try:
+            await tg_app_global.bot.send_message(
+                chat_id=int(record["user_id"]),
+                text=("✅ Your access has been approved. Send /help to explore the bot."
+                      if decision == "approved" else
+                      "Your access request was not approved. Contact the bot owner if you think this is a mistake.")
+            )
+        except Exception as exc:
+            print(f"[!] Could not notify Telegram user about access decision: {exc}")
 
 try:
     TELEGRAM_API_ID = int(os.getenv("TELEGRAM_API_ID", "0").strip() or "0")
@@ -315,6 +422,10 @@ async def lifespan(app: FastAPI):
             fallbacks=[CommandHandler(["cancel", "CANCEL"], build_cancel)],
         )
 
+        # Run the access gate before all feature handlers; owner accounts pass through.
+        tg_app_global.add_handler(MessageHandler(filters.ALL, access_gate), group=-1)
+        tg_app_global.add_handler(CommandHandler("access", access_list))
+        tg_app_global.add_handler(CallbackQueryHandler(access_decision_callback, pattern=r"^access:"))
         tg_app_global.add_handler(build_conv)
         # Keep /cancel available even if the conversation state is missing or stale.
         tg_app_global.add_handler(CommandHandler(["cancel", "CANCEL"], build_cancel))
