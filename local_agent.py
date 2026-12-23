@@ -171,7 +171,7 @@ async def pc_command_approval(update: Update, context: ContextTypes.DEFAULT_TYPE
     return await query.message.reply_text(f"System command result:\n{result[:3500]}")
 
 
-async def main():
+def main():
     if not TELEGRAM_TOKEN:
         raise RuntimeError("TELEGRAM_BOT_TOKEN is required to start the local agent.")
     app = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
@@ -180,8 +180,9 @@ async def main():
     app.add_handler(CommandHandler("run", pc_run))
     app.add_handler(CallbackQueryHandler(pc_command_approval, pattern=r"^sys(?:approve|reject):"))
     print("[+] Local PC Remote Agent active...")
-    await app.run_polling()
+    # python-telegram-bot's run_polling() manages its own event loop and is synchronous.
+    app.run_polling()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
