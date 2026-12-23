@@ -2358,7 +2358,7 @@ def item_selection_keyboard(context):
         keyboard.append(row)
     keyboard.append([
         InlineKeyboardButton("✍️ Add my own", callback_data="bi:custom"),
-        InlineKeyboardButton(f"Done ({len(selected)})", callback_data="bi:done"),
+        InlineKeyboardButton(f"✅ Done selecting ({len(selected)})", callback_data="bi:done"),
     ])
     return InlineKeyboardMarkup(keyboard)
 
@@ -2369,7 +2369,15 @@ async def build_item_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         await query.answer()
         context.user_data["awaiting_custom_item"] = True
         app_type = context.user_data.get("build_data", {}).get("type", "store")
-        prompt = "Type your own service details. Separate multiple services with commas." if app_type in {"booking", "agency", "fitness"} else "Type your own entries. Separate multiple entries with commas."
+        entry_noun = {
+            "store": "products", "booking": "services", "agency": "services",
+            "fitness": "fitness services", "portfolio": "portfolio highlights",
+            "restaurant": "menu items", "real_estate": "property types",
+            "education": "courses", "events": "events or ticket options",
+            "saas": "features or plans", "blog": "content categories",
+            "custom": "services or offerings", "crypto": "crypto assets",
+        }.get(app_type, "website content")
+        prompt = f"Type your own {entry_noun}. Separate multiple {entry_noun} with commas."
         await query.message.reply_text(prompt)
         return STEP_ITEMS
     if action == "bi:done":
@@ -2563,15 +2571,32 @@ async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return STEP_ITEMS
 
     if app_type == "crypto":
-        step_label = "Assets / Staking Pools"
+        step_label = "Crypto Assets"
+        step_instruction = "Select the coins or tokens you want to include."
         options = ["Bitcoin (BTC)", "Ethereum (ETH)", "Solana (SOL)", "BNB (BNB)", "XRP (XRP)", "Dogecoin (DOGE)"]
     else:
-        step_label = {"store": "Products", "booking": "Bookable Services", "portfolio": "Skills / Portfolio Highlights"}.get(app_type, "Services, features or content")
+        step_labels = {
+            "store": ("Products", "Select the products you want to display."),
+            "booking": ("Services", "Select the services customers can book."),
+            "agency": ("Services", "Select the services your agency provides."),
+            "fitness": ("Fitness Services", "Select the training and coaching services you offer."),
+            "portfolio": ("Portfolio Highlights", "Select the skills and work you want to showcase."),
+            "restaurant": ("Menu Items", "Select the food and drink categories you want to display."),
+            "real_estate": ("Property Listings", "Select the types of properties you want to showcase."),
+            "education": ("Courses", "Select the courses and learning options you offer."),
+            "events": ("Events", "Select the event types or ticket options you offer."),
+            "saas": ("Product Features", "Select the features or plans your software provides."),
+            "blog": ("Content Categories", "Select the topics your website will cover."),
+            "custom": ("Services or Offerings", "Select what your business offers."),
+        }
+        step_label, step_instruction = step_labels.get(
+            app_type, ("Website Content", "Select the content you want to include.")
+        )
         options = ITEM_OPTIONS.get(app_type, ["Featured service", "About us", "Contact", "Our story", "Why choose us", "Get started"])
     context.user_data["item_selected"] = []
     context.user_data["item_option_values"] = options
     await update.effective_message.reply_text(
-        f"📦 **Step 4 of 5: {step_label}**\n\nTap as many suggestions as you want. Choose **Add my own** to type your own entries, or **Done selecting** to continue.",
+        f"📦 **Step 4 of 5: {step_label}**\n\n{step_instruction} Tap the suggestions that apply. Choose **Add my own** to enter your own items, or **Done selecting** to continue.",
         reply_markup=item_selection_keyboard(context),
         parse_mode="Markdown"
     )
@@ -2709,32 +2734,36 @@ async def build_step_items(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if value not in selected:
                 selected.append(value)
         context.user_data["awaiting_custom_item"] = False
+        # Save the combined suggested and custom entries, then continue.
+        # Do not show the selection screen again after custom entries are submitted.
         app_type = context.user_data.get("build_data", {}).get("type", "store")
-        if app_type == "store":
-            context.user_data.setdefault("build_data", {})["items"] = ", ".join(selected)
-            await update.message.reply_text(
-                "✅ Your custom entries have been saved.",
-                reply_markup=ReplyKeyboardRemove()
-            )
-            await update.message.reply_text(
-                "🎨 Step 5: Choose a colour or type your own colour name.",
-                reply_markup=theme_keyboard()
-            )
-            return STEP_THEME
-
-        # Non-store flows (including service websites) stay on the entries
-        # stage so the user can review/add more suggestions and explicitly
-        # choose Done selecting before moving to the next stage.
+        if app_type in {"booking", "agency", "fitness"}:
+            context.user_data["build_data"]["services"] = selected.copy()
+            context.user_data["build_data"].pop("items", None)
+        else:
+            context.user_data["build_data"]["items"] = ", ".join(selected) if app_type == "store" else selected
         await update.message.reply_text(
-            "✅ Your custom entries have been added. You can add more entries or press Done selecting when you're ready.",
-            reply_markup=item_selection_keyboard(context)
+            "✅ Your entries have been saved.",
+            reply_markup=ReplyKeyboardRemove()
         )
-        return STEP_ITEMS
+        await update.message.reply_text(
+            "🎨 Step 5: Choose a colour or type your own colour name.",
+            reply_markup=theme_keyboard()
+        )
+        return STEP_THEME
 
     if chosen == "✍️ Add my own":
         context.user_data["awaiting_custom_item"] = True
         app_type = context.user_data.get("build_data", {}).get("type", "store")
-        prompt = "Type your own services, separated by commas:" if app_type in {"booking", "agency", "fitness"} else "Type your own entries, separated by commas:"
+        entry_noun = {
+            "store": "products", "booking": "services", "agency": "services",
+            "fitness": "fitness services", "portfolio": "portfolio highlights",
+            "restaurant": "menu items", "real_estate": "property types",
+            "education": "courses", "events": "events or ticket options",
+            "saas": "features or plans", "blog": "content categories",
+            "custom": "services or offerings", "crypto": "crypto assets",
+        }.get(app_type, "website content")
+        prompt = f"Type your own {entry_noun}, separated by commas:"
         await update.message.reply_text(prompt, reply_markup=ReplyKeyboardRemove())
         return STEP_ITEMS
 
