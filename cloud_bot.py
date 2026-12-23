@@ -963,15 +963,15 @@ def render_interactive_webapp(data: dict) -> str:
         value = safe_text(link, "", 240).strip()
         if value:
             contact_rows.append(f"<p>{html_lib.escape(value)}</p>")
-    contact_html = "".join(contact_rows) or "<p>Public contact details have not been provided.</p>"
+    contact_html = "".join(contact_rows)
     forms_requested = data.get("forms_requested") is True
     safe_primary_cta = html_lib.escape(primary_cta)
     safe_secondary_cta = html_lib.escape(secondary_cta)
     safe_about_title = html_lib.escape(about_title)
     safe_about_text = html_lib.escape(about_text)
     safe_title = html_lib.escape(title)
-    logo_image = safe_text(data.get("logo_image"), "", 500000)
-    background_image = safe_text(data.get("background_image"), "", 500000)
+    logo_image = safe_text(data.get("logo_image"), "", 700000)
+    background_image = safe_text(data.get("background_image"), "", 700000)
     def safe_image_data_uri(value):
         return value if re.fullmatch(r"data:image/(?:webp|jpeg|png);base64,[A-Za-z0-9+/=]+", value or "") else ""
     logo_image = safe_image_data_uri(logo_image)
@@ -1304,6 +1304,28 @@ body[data-animations="on"] .primary:hover,body[data-animations="on"] .nav-cta:ho
 .skip-link{{position:absolute;left:12px;top:-60px;z-index:1000;padding:12px 16px;background:var(--ink);color:var(--paper);border-radius:8px;font-weight:700}}
 .skip-link:focus{{top:12px}}
 :focus-visible{{outline:3px solid var(--accent);outline-offset:3px}}
+
+/* Selected art direction governs the complete page, not only listing cards. */
+:root{{--surface-raised:color-mix(in srgb,var(--surface) 94%,var(--accent));--section-space:clamp(54px,8vw,104px)}}
+body[data-design-style="minimalist"]{{--radius-card:8px;--shadow-soft:none}}
+body[data-design-style="minimalist"] .card,body[data-design-style="minimalist"] .experience-card{{box-shadow:none;border-radius:8px}}
+body[data-design-style="luxury"]{{--radius-card:5px;--shadow-soft:0 22px 65px #1b17120f}}
+body[data-design-style="luxury"] h1,body[data-design-style="luxury"] h2,body[data-design-style="luxury"] .brand{{font-family:Georgia,"Times New Roman",serif;font-weight:500;letter-spacing:-.035em}}
+body[data-design-style="luxury"] .primary,body[data-design-style="luxury"] .nav-cta{{border-radius:3px;letter-spacing:.08em;text-transform:uppercase}}
+body[data-design-style="corporate"]{{--radius-card:14px;--shadow-soft:0 12px 32px #17201d0a}}
+body[data-design-style="corporate"] h1,body[data-design-style="corporate"] h2{{letter-spacing:-.045em}}
+body[data-design-style="creative"]{{--radius-card:28px;--shadow-soft:0 20px 55px color-mix(in srgb,var(--accent) 12%,transparent)}}
+body[data-design-style="creative"] .hero-art,body[data-design-style="creative"] .about-inner{{border-radius:34px}}
+body[data-design-style="futuristic"]{{--paper:#0b1220;--ink:#edf5ff;--muted:#a5b6cb;--surface:#111d30;--line:#2a3d58;--radius-card:16px}}
+body[data-design-style="futuristic"] header{{background:#0d1728ed;border-color:#2a3d58}}
+body[data-design-style="futuristic"] .navlinks{{color:#c3d1e4}}
+body[data-design-style="futuristic"] .secondary{{background:#14233a;color:#edf5ff;border-color:#334963}}
+body[data-design-style="futuristic"] .announcement,body[data-design-style="futuristic"] footer{{background:#070d18}}
+body[data-design-style="elegant"]{{--radius-card:18px;--shadow-soft:0 18px 50px #17201d10}}
+body[data-design-style="elegant"] h1,body[data-design-style="elegant"] h2{{font-family:Georgia,"Times New Roman",serif;font-weight:500}}
+.hero-art{{background-image:linear-gradient(145deg,color-mix(in srgb,var(--accent) 22%,transparent),transparent),var(--site-background-image)}}
+.about-inner,footer{{background-image:linear-gradient(115deg,#17201ded,#17201d9c),var(--site-background-image)}}
+@media(prefers-reduced-motion:reduce){{*,*::before,*::after{{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}}}
 
 </style></head><body style="{site_background_style}" data-site-type="{app_type}" data-design-style="{design_style}" data-animations="{"on" if animations_enabled else "off"}">
 <a class="skip-link" href="#home">Skip to main content</a>
