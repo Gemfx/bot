@@ -137,6 +137,11 @@ def _clean_page_records(data):
         pages.append({"name": label, "slug": _slug(label), "purpose": "Explore the products, programmes or services provided by the business.", "blocks": []})
     if _text(data.get("about_text"), 50000) and not any(page["slug"] == "about" for page in pages):
         pages.append({"name": "About", "slug": "about", "purpose": "Learn about the business and its approach.", "blocks": []})
+    if _text(data.get("type"), 40).lower() == "agency":
+        if not any(page["slug"] in {"services", "offerings"} for page in pages):
+            pages.append({"name": "Services", "slug": "services", "purpose": "Explore the agency's services and how each one helps clients.", "blocks": []})
+        if not any(page["slug"] == "about" for page in pages):
+            pages.append({"name": "About", "slug": "about", "purpose": "Learn about the agency, its approach and the people behind the work.", "blocks": []})
     return pages[:20]
 
 
@@ -344,6 +349,22 @@ def website_quality_audit(html_code: str, data: dict) -> dict:
         html_code,
         flags=re.IGNORECASE,
     )
+    if site_type == "agency":
+        home_page = next((page for page in pages if page["slug"] == "home"), None)
+        home_headings = " ".join(
+            block.get("heading", "") for block in (home_page or {}).get("blocks", [])
+        ).casefold()
+        if not any(term in home_headings for term in ("why choose", "why us", "our difference", "why work with")):
+            issues.append("The agency homepage needs a meaningful Why Choose Us section.")
+        services_page = next((page for page in pages if page["slug"] in {"services", "offerings"}), None)
+        if not services_page or not services_page.get("blocks"):
+            issues.append("The agency Services page needs individual service descriptions.")
+        else:
+            for block in services_page["blocks"]:
+                for item in block.get("items", []):
+                    if not item.get("description"):
+                        issues.append("Every listed agency service needs its own description.")
+                        break
     if site_type in image_required_types and not hero_image_match:
         issues.append("A real hero image is required for this website category; publishing is blocked until a verified image is supplied or generated.")
     elif not hero_image_match:
