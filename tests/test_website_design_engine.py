@@ -154,6 +154,7 @@ class WebsiteDesignEngineTests(unittest.TestCase):
         self.assertFalse(report["passed"])
         joined = " ".join(report["issues"]).lower()
         self.assertIn("hero image is required", joined)
+        self.assertIn("why choose us", joined)
         self.assertIn("services", joined)
         self.assertIn("about", joined)
         self.assertIn("contact", joined)
