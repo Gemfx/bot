@@ -3578,10 +3578,17 @@ async def build_step_asset_document(update: Update, context: ContextTypes.DEFAUL
     return await _save_builder_image(update, context, await document.get_file())
 
 
+
+def logo_skip_keyboard(include_retry=False):
+    buttons = [InlineKeyboardButton("⏭️ Skip logo", callback_data="logo:skip")]
+    if include_retry:
+        buttons.append(InlineKeyboardButton("🔄 Try again", callback_data="logo:retry"))
+    return InlineKeyboardMarkup([buttons])
+
 async def _generate_logo_preview(update: Update, context: ContextTypes.DEFAULT_TYPE, revision: str = "", continue_previous: bool = False):
     brief = context.user_data.setdefault("logo_brief", {})
     if not os.getenv("GEMINI_API_KEY", "").strip():
-        await update.effective_message.reply_text("AI logo generation is not configured. Add GEMINI_API_KEY to Render's environment variables and redeploy.")
+        await update.effective_message.reply_text("AI logo generation is not configured right now. You can continue building without a logo.", reply_markup=logo_skip_keyboard())
         return STEP_ASSETS
     status = await update.effective_message.reply_text("🎨 Creating your logo concept with Gemini…")
     try:
@@ -3638,7 +3645,10 @@ async def _generate_logo_preview(update: Update, context: ContextTypes.DEFAULT_T
             message = "Gemini took too long to generate the logo (over 2 minutes). Please try again. If this keeps happening, check the Render logs and Gemini service status."
         else:
             message = str(exc)[:450] if isinstance(exc, (RuntimeError, ValueError)) else "Unexpected image-provider error. Check the Render logs."
-        await update.effective_message.reply_text("❌ " + message)
+        await update.effective_message.reply_text(
+            "❌ " + message + "\\n\\nYou can skip the logo and continue building your website, or try again later.",
+            reply_markup=logo_skip_keyboard(include_retry=True),
+        )
         return STEP_ASSETS
 
 
@@ -3646,6 +3656,22 @@ async def build_logo_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     query = update.callback_query
     await query.answer()
     parts = (query.data or "").split(":")
+    if len(parts) == 2 and parts[1] == "skip":
+        context.user_data.pop("logo_stage", None)
+        context.user_data.pop("logo_candidates", None)
+        data = context.user_data.setdefault("build_data", {})
+        data.pop("logo_image", None)
+        data.pop("favicon_image", None)
+        data["generate_logo"] = False
+        data["logo_source"] = "skipped"
+        try:
+            await query.edit_message_text("⏭️ Logo skipped. You can continue building your website without one.")
+        except Exception:
+            pass
+        return await _finish_builder_assets(update, context)
+    if len(parts) == 2 and parts[1] == "retry":
+        context.user_data.pop("logo_stage", None)
+        return await _generate_logo_preview(update, context)
     if len(parts) >= 3 and parts[1] == "style":
         context.user_data.setdefault("logo_brief", {})["style"] = parts[2]
         context.user_data["logo_stage"] = "colours"
@@ -3740,12 +3766,12 @@ async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"**Colours:** {brief.get('colours') or 'AI to choose'}\n"
             f"**Symbol:** {brief.get('symbol_preferences') or 'AI to decide'}\n"
             f"**Extra instructions:** {brief.get('instructions') or 'None'}\n\n"
-            "Choose **Send** to generate your logo, or **Edit** to add changes first."
+            "Choose **Send** to generate your logo, **Edit** to add changes, or **Skip logo** to continue without one."
         )
         keyboard = InlineKeyboardMarkup([[
             InlineKeyboardButton("📨 Send", callback_data="logo:send"),
             InlineKeyboardButton("✏️ Edit", callback_data="logo:edit"),
-        ]])
+        ], [InlineKeyboardButton("⏭️ Skip logo", callback_data="logo:skip")]])
         await update.effective_message.reply_text(summary, reply_markup=keyboard, parse_mode="Markdown")
         return STEP_ASSETS
     if stage == "logo_edit":
@@ -3763,7 +3789,7 @@ async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"**Colours:** {brief.get('colours') or 'AI to choose'}\n"
             f"**Symbol:** {brief.get('symbol_preferences') or 'AI to decide'}\n"
             f"**Extra instructions:** {brief.get('instructions') or 'None'}\n\n"
-            "Choose **Send** to generate your logo, or **Edit** to add more changes."
+            "Choose **Send** to generate your logo, **Edit** to add more changes, or **Skip logo** to continue without one."
         )
         keyboard = InlineKeyboardMarkup([[
             InlineKeyboardButton("📨 Send", callback_data="logo:send"),
@@ -3786,7 +3812,8 @@ async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Brand name: " + str(build_data.get("title", "")) + "\n"
             "Tagline: \nIndustry: " + str(build_data.get("type", "")) + "\n"
             "Brand description: " + str(build_data.get("desc", "")) + "\n\n"
-            "You can edit any of these before sending."
+            "You can edit any of these before sending, or skip the logo at any point.",
+            reply_markup=logo_skip_keyboard(),
         )
         return STEP_ASSETS
     if choice == "Skip logo":
