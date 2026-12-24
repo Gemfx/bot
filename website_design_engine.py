@@ -360,11 +360,20 @@ def website_quality_audit(html_code: str, data: dict) -> dict:
         if not services_page or not services_page.get("blocks"):
             issues.append("The agency Services page needs individual service descriptions.")
         else:
-            for block in services_page["blocks"]:
-                for item in block.get("items", []):
-                    if not item.get("description"):
-                        issues.append("Every listed agency service needs its own description.")
-                        break
+            service_items = [
+                item
+                for block in services_page["blocks"]
+                for item in block.get("items", [])
+            ]
+            descriptive_service_blocks = [
+                block for block in services_page["blocks"]
+                if block.get("heading") and block.get("body")
+            ]
+            if service_items:
+                if any(not item.get("description") for item in service_items):
+                    issues.append("Every listed agency service needs its own description.")
+            elif len(descriptive_service_blocks) < 2:
+                issues.append("Agency services must be presented individually, each with its own description.")
     if site_type in image_required_types and not hero_image_match:
         issues.append("A real hero image is required for this website category; publishing is blocked until a verified image is supplied or generated.")
     elif not hero_image_match:
