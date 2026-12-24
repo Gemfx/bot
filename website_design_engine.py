@@ -325,8 +325,8 @@ def website_quality_audit(html_code: str, data: dict) -> dict:
             break
     if "toggle.addEventListener('click'" not in html_code:
         issues.append("The mobile navigation button has no implemented click action.")
-    for button in re.findall(r"<button\\b([^>]*)>", html_code, flags=re.IGNORECASE):
-        if "menu-toggle" not in button and not re.search(r"\\bonclick=|\\btype=[\\"']submit[\\"']|\\bdata-action=", button, flags=re.IGNORECASE):
+    for button in re.findall(r"<button\b([^>]*)>", html_code, flags=re.IGNORECASE):
+        if "menu-toggle" not in button and not re.search(r"\bonclick=|\btype=[\\"']submit[\\"']|\\bdata-action=", button, flags=re.IGNORECASE):
             issues.append("A visible button has no implemented action.")
             break
     for match in re.finditer(r"<img\b([^>]*)>", html_code, flags=re.IGNORECASE):
@@ -336,7 +336,7 @@ def website_quality_audit(html_code: str, data: dict) -> dict:
     site_type = _text(data.get("type"), 40).lower()
     image_required_types = {"agency", "saas", "store", "restaurant", "real_estate", "portfolio", "education", "events", "fitness", "booking"}
     hero_image_match = re.search(
-        r'<div class="hero-image"><img\\s+src="([^"]+)"',
+        r'<div class="hero-image"><img\s+src="([^"]+)"',
         html_code,
         flags=re.IGNORECASE,
     )
