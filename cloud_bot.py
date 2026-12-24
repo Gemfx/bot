@@ -3651,6 +3651,21 @@ async def build_logo_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         context.user_data["logo_stage"] = "colours"
         await query.edit_message_text("Style selected: " + parts[2].title() + ". Enter preferred colours, e.g. navy blue, electric purple and white. You can also type 'Any suitable colours'.")
         return STEP_ASSETS
+    if len(parts) == 2 and parts[1] == "send":
+        if context.user_data.get("logo_stage") != "confirmation":
+            await query.message.reply_text("This logo confirmation has expired. Please start AI Logo Studio again.")
+            return STEP_ASSETS
+        context.user_data.pop("logo_stage", None)
+        return await _generate_logo_preview(update, context)
+    if len(parts) == 2 and parts[1] == "edit":
+        if context.user_data.get("logo_stage") != "confirmation":
+            await query.message.reply_text("This logo confirmation has expired. Please start AI Logo Studio again.")
+            return STEP_ASSETS
+        context.user_data["logo_stage"] = "logo_edit"
+        await query.message.reply_text(
+            "✏️ Tell me what you want to change in the logo. You can adjust the colours, style, symbol, typography, layout, or add anything you want me to avoid."
+        )
+        return STEP_ASSETS
     candidates = context.user_data.get("logo_candidates", [])
     if len(parts) >= 3 and parts[1] == "select":
         try:
@@ -3714,8 +3729,48 @@ async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return STEP_ASSETS
     if stage == "instructions":
         context.user_data.setdefault("logo_brief", {})["instructions"] = "" if choice.casefold() in {"none", "skip", "no"} else choice[:700]
-        context.user_data.pop("logo_stage", None)
-        return await _generate_logo_preview(update, context)
+        context.user_data["logo_stage"] = "confirmation"
+        brief = context.user_data["logo_brief"]
+        summary = (
+            "📝 **Review your AI logo details**\n\n"
+            f"**Brand:** {brief.get('brand_name', '')}\n"
+            f"**Tagline:** {brief.get('tagline') or 'Not provided'}\n"
+            f"**Industry:** {brief.get('industry', '')}\n"
+            f"**Style:** {brief.get('style', 'modern').title()}\n"
+            f"**Colours:** {brief.get('colours') or 'AI to choose'}\n"
+            f"**Symbol:** {brief.get('symbol_preferences') or 'AI to decide'}\n"
+            f"**Extra instructions:** {brief.get('instructions') or 'None'}\n\n"
+            "Choose **Send** to generate your logo, or **Edit** to add changes first."
+        )
+        keyboard = InlineKeyboardMarkup([[
+            InlineKeyboardButton("📨 Send", callback_data="logo:send"),
+            InlineKeyboardButton("✏️ Edit", callback_data="logo:edit"),
+        ]])
+        await update.effective_message.reply_text(summary, reply_markup=keyboard, parse_mode="Markdown")
+        return STEP_ASSETS
+    if stage == "logo_edit":
+        brief = context.user_data.setdefault("logo_brief", {})
+        extra = choice[:700]
+        existing = brief.get("instructions", "")
+        brief["instructions"] = (existing + "\nAdditional requested changes: " + extra).strip() if existing else "Additional requested changes: " + extra
+        context.user_data["logo_stage"] = "confirmation"
+        summary = (
+            "📝 **Updated logo instructions**\n\n"
+            f"**Brand:** {brief.get('brand_name', '')}\n"
+            f"**Tagline:** {brief.get('tagline') or 'Not provided'}\n"
+            f"**Industry:** {brief.get('industry', '')}\n"
+            f"**Style:** {brief.get('style', 'modern').title()}\n"
+            f"**Colours:** {brief.get('colours') or 'AI to choose'}\n"
+            f"**Symbol:** {brief.get('symbol_preferences') or 'AI to decide'}\n"
+            f"**Extra instructions:** {brief.get('instructions') or 'None'}\n\n"
+            "Choose **Send** to generate your logo, or **Edit** to add more changes."
+        )
+        keyboard = InlineKeyboardMarkup([[
+            InlineKeyboardButton("📨 Send", callback_data="logo:send"),
+            InlineKeyboardButton("✏️ Edit", callback_data="logo:edit"),
+        ]])
+        await update.effective_message.reply_text(summary, reply_markup=keyboard, parse_mode="Markdown")
+        return STEP_ASSETS
     if stage == "revision":
         context.user_data.pop("logo_stage", None)
         return await _generate_logo_preview(update, context, revision=choice, continue_previous=True)
