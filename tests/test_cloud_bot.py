@@ -230,6 +230,17 @@ class MiniAppSafetyTests(unittest.TestCase):
         self.assertNotIn('url("https://attacker.example/image.jpg")', html)
         self.assertIn('<span class="brand-mark"', html)
 
+    def test_legacy_renderer_never_falls_back_to_stock_or_decorative_hero_images(self):
+        html = cloud_bot.render_interactive_webapp({
+            "type": "agency",
+            "title": "SMM Connect",
+            "desc": "Social media strategy and creative production.",
+        })
+        self.assertNotIn("images.unsplash.com", html)
+        self.assertNotIn('class="hero-art"', html)
+        self.assertIn('class="hero no-hero-image"', html)
+        self.assertIn("art.hidden=true", html)
+
     def test_empty_store_does_not_show_invented_products(self):
         html = cloud_bot.render_interactive_webapp({"type": "store", "items": []})
         self.assertNotIn("Featured collection", html)
