@@ -3317,13 +3317,20 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     parsed_asset_base = urlparse(asset_base_url)
                     if parsed_asset_base.scheme != "https" or not parsed_asset_base.hostname:
                         raise RuntimeError("A public HTTPS service URL is unavailable for generated images.")
-                    build_data["images"] = [f"{asset_base_url}/assets/{site_id}.jpg"]
+                    public_image_url = f"{asset_base_url}/assets/{site_id}.jpg"
+                    public_response = await asyncio.to_thread(requests.get, public_image_url, timeout=20)
+                    public_response.raise_for_status()
+                    if not public_response.headers.get("Content-Type", "").lower().startswith("image/jpeg"):
+                        raise RuntimeError("The public hero image endpoint did not return image/jpeg.")
+                    if public_response.content != image_bytes:
+                        raise RuntimeError("The public hero image URL returned different or incomplete image bytes.")
+                    build_data["images"] = [public_image_url]
                 except Exception as image_error:
                     await asyncio.to_thread(cleanup_site_image, site_id)
                     image_warnings.append("The AI hero image could not be published; no unrelated stock image was substituted.")
-                    print(f"[!] Generated website image could not be published: {type(image_error).__name__}")
+                    print(f"[!] Generated website image could not be published: {type(image_error).__name__}: {str(image_error)[:500]}")
             else:
-                image_warnings.append("No AI hero image was generated. Add a suitable brand image or set GEMINI_API_KEY in Render to enable Gemini image generation.")
+                raise RuntimeError("A required hero image was not generated. Check GEMINI_API_KEY, Gemini image quota/model access, and Supabase/Render asset configuration.")
         # Generate up to three distinct section visuals only where the AI blueprint asks for them.
         if build_data.get("images") and os.getenv("GEMINI_API_KEY", "").strip():
             image_requests = []
