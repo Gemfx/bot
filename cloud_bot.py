@@ -3331,6 +3331,18 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     print(f"[!] Generated website image could not be published: {type(image_error).__name__}: {str(image_error)[:500]}")
             else:
                 raise RuntimeError("A required hero image was not generated. Check GEMINI_API_KEY, Gemini image quota/model access, and Supabase/Render asset configuration.")
+        # Verify every remote image URL before it is embedded in the published HTML.
+        for image_url in (build_data.get("images") if isinstance(build_data.get("images"), list) else [])[:8]:
+            parsed_image_url = urlparse(str(image_url))
+            if parsed_image_url.scheme != "https" or not parsed_image_url.hostname:
+                raise RuntimeError("A supplied website image does not use a valid public HTTPS URL.")
+            image_response = await asyncio.to_thread(requests.get, image_url, timeout=20)
+            image_response.raise_for_status()
+            if not image_response.headers.get("Content-Type", "").lower().startswith("image/"):
+                raise RuntimeError("A supplied website image URL did not return an image content type.")
+            if not image_response.content:
+                raise RuntimeError("A supplied website image URL returned an empty file.")
+
         # Generate up to three distinct section visuals only where the AI blueprint asks for them.
         if build_data.get("images") and os.getenv("GEMINI_API_KEY", "").strip():
             image_requests = []
@@ -3418,7 +3430,7 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if image_warnings:
             await update.message.reply_text("⚠️ Website quality notes:\n" + "\n".join("• " + note for note in image_warnings[:6]))
     except Exception as exc:
-        print(f"[!] Mini-App build failed: {type(exc).__name__}")
+        print(f"[!] Mini-App build failed: {type(exc).__name__}: {str(exc)[:900]}")
         if site_id and not project_saved:
             try:
                 await asyncio.to_thread(cleanup_failed_site_build, site_id)
