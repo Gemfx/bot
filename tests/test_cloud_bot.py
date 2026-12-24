@@ -1062,7 +1062,7 @@ class PublicEndpointExposureTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(cloud_bot.telegram_session_credentials_configured())
 
 class BuildErrorPrivacyTests(unittest.IsolatedAsyncioTestCase):
-    async def test_build_failure_does_not_expose_internal_exception_to_user(self):
+    async def test_missing_image_configuration_is_reported_without_exposing_secrets(self):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock
 
@@ -1073,7 +1073,11 @@ class BuildErrorPrivacyTests(unittest.IsolatedAsyncioTestCase):
         )
         context = SimpleNamespace(user_data={"build_data": {"type": "store", "title": "Test Store"}})
 
-        with patch.object(cloud_bot, "render_interactive_webapp", side_effect=RuntimeError("private storage endpoint details")):
+        with patch.object(
+            cloud_bot,
+            "generate_hero_image_data_uri",
+            side_effect=RuntimeError("Hero image generation is not configured. Add GEMINI_API_KEY to Render."),
+        ):
             await cloud_bot.publish_built_site(update, context)
 
         replies = [call.args[0] for call in message.reply_text.await_args_list]
