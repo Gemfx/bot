@@ -246,7 +246,7 @@ def render_designed_website(data: dict) -> str:
                 f'<p class="hero-description">{html.escape(description)}</p>'
                 '<a class="hero-link" href="/apps/__SITE_ID__/contact">Start a conversation <span aria-hidden="true">↗</span></a>'
                 '</div>'
-                + (f'<div class="hero-image"><img src="{html.escape(images[0], quote=True)}" alt="{html.escape(title, quote=True)}" fetchpriority="high"></div>' if images else (f'<div class="hero-image"><img src="{background_image}" alt="{html.escape(title, quote=True)}" fetchpriority="high"></div>' if background_image else '<div class="hero-art" aria-hidden="true"></div>'))
+                + (f'<div class="hero-image"><img src="{html.escape(images[0], quote=True)}" alt="{html.escape(title, quote=True)}" fetchpriority="high"></div>' if images else (f'<div class="hero-image"><img src="{background_image}" alt="{html.escape(title, quote=True)}" fetchpriority="high"></div>' if background_image else ''))
                 + '</section>'
             )
             block_markup, image_cursor = _render_blocks(blocks, images, image_cursor)
@@ -276,12 +276,12 @@ def render_designed_website(data: dict) -> str:
 .site-header{{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--paper) 92%,transparent);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}}
 .nav-wrap{{max-width:1280px;margin:auto;padding:17px 5vw;display:flex;align-items:center;justify-content:space-between;gap:24px}}.brand{{font-family:var(--font-heading);font-weight:700;font-size:22px;letter-spacing:-.04em}}.brand img{{display:block;max-height:48px;max-width:160px;object-fit:contain}}.nav-links{{display:flex;gap:clamp(14px,2.4vw,34px);align-items:center;flex-wrap:wrap;font-size:12px;font-weight:700}}.nav-links a:hover{{color:var(--accent)}}.menu-toggle{{display:none;border:1px solid var(--line);background:transparent;padding:9px 12px;color:var(--ink)}}
 .site-page{{display:none;max-width:1280px;margin:auto;padding:0 5vw 90px}}body[data-page="home"] .site-page[data-page-slug="home"]{{display:block}}body[data-page] .site-page.active{{display:block}}
-.page-hero{{display:grid;grid-template-columns:1.02fr .98fr;align-items:center;gap:clamp(28px,6vw,90px);padding:clamp(64px,10vw,140px) 0 90px;min-height:570px}}.hero-copy{{max-width:650px}}.eyebrow{{font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--accent);font-weight:800}}h1,h2,h3{{font-family:var(--font-heading);line-height:1.08;letter-spacing:-.04em}}h1{{font-size:clamp(48px,7.2vw,100px);margin:18px 0 24px}}.hero-description{{max-width:570px;color:var(--muted);font-size:clamp(16px,1.5vw,19px)}}.hero-link{{display:inline-flex;gap:18px;align-items:center;margin-top:24px;padding:13px 0;border-bottom:1px solid var(--accent);font-weight:800}}.hero-image,.hero-art{{height:min(60vw,600px);min-height:330px;overflow:hidden}}.hero-image img{{width:100%;height:100%;object-fit:cover;display:block}}.hero-art{{background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 25%,var(--paper)),color-mix(in srgb,var(--ink) 9%,var(--paper)));position:relative}}.hero-art:after{{content:"";position:absolute;width:68%;aspect-ratio:1;border:1px solid color-mix(in srgb,var(--accent) 55%,transparent);border-radius:50%;right:-12%;top:16%;box-shadow:0 0 0 45px color-mix(in srgb,var(--accent) 7%,transparent),0 0 0 90px color-mix(in srgb,var(--accent) 4%,transparent)}}
+.page-hero{{display:grid;grid-template-columns:1.02fr .98fr;align-items:center;gap:clamp(28px,6vw,90px);padding:clamp(64px,10vw,140px) 0 90px;min-height:570px}}.hero-copy{{max-width:650px}}.eyebrow{{font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--accent);font-weight:800}}h1,h2,h3{{font-family:var(--font-heading);line-height:1.08;letter-spacing:-.04em}}h1{{font-size:clamp(42px,5.4vw,76px);margin:18px 0 22px;max-width:14ch}}.hero-description{{max-width:570px;color:var(--muted);font-size:clamp(16px,1.5vw,19px)}}.hero-link{{display:inline-flex;gap:18px;align-items:center;margin-top:24px;padding:13px 0;border-bottom:1px solid var(--accent);font-weight:800}}.hero-image,.hero-art{{height:min(60vw,600px);min-height:330px;overflow:hidden}}.hero-image img{{width:100%;height:100%;object-fit:cover;display:block}}.hero-art{{background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 25%,var(--paper)),color-mix(in srgb,var(--ink) 9%,var(--paper)));position:relative}}.hero-art:after{{content:"";position:absolute;width:68%;aspect-ratio:1;border:1px solid color-mix(in srgb,var(--accent) 55%,transparent);border-radius:50%;right:-12%;top:16%;box-shadow:0 0 0 45px color-mix(in srgb,var(--accent) 7%,transparent),0 0 0 90px color-mix(in srgb,var(--accent) 4%,transparent)}}
 .page-intro{{padding:clamp(70px,11vw,145px) 0 45px;max-width:850px}}.page-intro h1{{font-size:clamp(46px,6vw,82px)}}.page-intro>p:last-child{{font-size:18px;color:var(--muted);max-width:680px}}
 .content-block{{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:clamp(24px,6vw,80px);padding:65px 0;border-top:1px solid var(--line)}}.content-block:nth-of-type(even){{grid-template-columns:1.15fr .85fr}}.content-block:nth-of-type(even) .section-visual{{order:-1}}.block-copy h2{{font-size:clamp(30px,4vw,52px);margin:0 0 20px}}.block-copy p{{max-width:680px;color:var(--muted);font-size:16px;white-space:pre-line}}.section-visual{{margin:0;min-height:260px;max-height:520px;overflow:hidden}}.section-visual img{{width:100%;height:100%;min-height:260px;max-height:520px;object-fit:cover;display:block}}.section-list{{list-style:none;padding:0;margin:24px 0;display:grid;gap:16px}}.section-list li{{border-top:1px solid var(--line);padding:14px 0;display:grid;gap:5px}}.section-list span{{color:var(--muted);font-size:14px}}.layout-text{{display:block;max-width:900px}}.layout-callout{{display:block;background:color-mix(in srgb,var(--accent) 8%,var(--paper));padding:clamp(24px,5vw,60px);border-left:4px solid var(--accent)}}.layout-gallery{{display:block}}.layout-gallery .section-visual{{margin-top:30px;max-height:650px}}.layout-feature_list .section-list{{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}}.layout-process .section-list li{{border:0;border-left:2px solid var(--accent);padding:5px 20px}}
 .contact-list{{padding:50px 0;border-top:1px solid var(--line)}}.contact-list h2{{font-size:36px}}.contact-link{{display:flex;justify-content:space-between;max-width:560px;padding:18px 0;border-bottom:1px solid var(--line);font-weight:700}}.contact-link:hover{{color:var(--accent)}}
 .site-footer{{border-top:1px solid var(--line);padding:35px 5vw;color:var(--muted)}}.footer-inner{{max-width:1280px;margin:auto;display:flex;justify-content:space-between;gap:25px;flex-wrap:wrap}}.footer-nav{{display:flex;gap:18px;flex-wrap:wrap;font-size:12px}}
-.layout-editorial .page-hero{{grid-template-columns:1.1fr .9fr}}.layout-editorial h1{{font-size:clamp(54px,8vw,112px)}}.layout-editorial .hero-image{{clip-path:polygon(8% 0,100% 0,100% 100%,0 88%)}}.layout-split .page-hero{{grid-template-columns:1fr 1fr}}.layout-split .hero-image{{border-radius:4px}}.layout-gallery .page-hero{{grid-template-columns:1fr;max-width:980px}}.layout-gallery .hero-image{{height:clamp(300px,52vw,620px)}}.layout-bento .page-hero{{grid-template-columns:1fr .8fr}}.layout-bento .hero-image{{border-radius:26px}}.layout-typographic .page-hero{{grid-template-columns:1fr;max-width:1000px}}.layout-typographic .hero-image{{display:none}}.layout-immersive .page-hero{{position:relative;display:flex;min-height:650px;isolation:isolate}}.layout-immersive .hero-image{{position:absolute;inset:0;height:100%;z-index:-1;opacity:.3}}.layout-immersive .hero-art{{position:absolute;inset:0;z-index:-1;opacity:.4}}.layout-immersive .hero-copy{{max-width:850px}}
+.layout-editorial .page-hero{{grid-template-columns:1.1fr .9fr}}.layout-editorial h1{{font-size:clamp(54px,8vw,112px)}}.layout-editorial .hero-image{{clip-path:polygon(8% 0,100% 0,100% 100%,0 88%)}}.layout-split .page-hero{{grid-template-columns:1fr 1fr}}.layout-split .hero-image{{border-radius:4px}}.layout-gallery .page-hero{{grid-template-columns:1fr;max-width:980px}}.layout-gallery .hero-image{{height:clamp(300px,52vw,620px)}}.layout-bento .page-hero{{grid-template-columns:1fr .8fr}}.layout-bento .hero-image{{border-radius:26px}}.layout-typographic .page-hero{{grid-template-columns:1fr .72fr;max-width:1180px}}.layout-typographic .hero-image{{display:block;max-height:440px}}.layout-immersive .page-hero{{position:relative;display:flex;min-height:650px;isolation:isolate}}.layout-immersive .hero-image{{position:absolute;inset:0;height:100%;z-index:-1;opacity:.3}}.layout-immersive .hero-art{{position:absolute;inset:0;z-index:-1;opacity:.4}}.layout-immersive .hero-copy{{max-width:850px}}
 @media(max-width:760px){{.nav-wrap{{padding:14px 5vw}}.menu-toggle{{display:block}}.nav-links{{display:none;position:absolute;top:100%;left:5vw;right:5vw;padding:16px;background:var(--paper);border:1px solid var(--line);flex-direction:column;align-items:flex-start}}.site-header.menu-open .nav-links{{display:flex}}.page-hero,.layout-editorial .page-hero,.layout-split .page-hero,.layout-bento .page-hero{{grid-template-columns:1fr;padding:65px 0 45px;min-height:0}}.hero-image,.hero-art{{height:68vw;min-height:240px}}.layout-immersive .page-hero{{min-height:540px}}.content-block,.content-block:nth-of-type(even){{grid-template-columns:1fr;padding:42px 0}}.content-block:nth-of-type(even) .section-visual{{order:0}}.layout-feature_list .section-list{{grid-template-columns:1fr}}.page-intro{{padding-top:65px}}}}
 @media(prefers-reduced-motion:reduce){{html{{scroll-behavior:auto}}}}
 </style></head><body data-page="home" data-layout="{layout}">
@@ -316,23 +316,54 @@ def website_quality_audit(html_code: str, data: dict) -> dict:
         issues.append("Mobile navigation toggle is not implemented.")
     if 'href="#"' in html_code or 'href=""' in html_code:
         issues.append("A placeholder or empty link was found.")
+    if "@media(max-width:760px)" not in html_code:
+        issues.append("A mobile responsive breakpoint is missing.")
+    route_slugs = {page["slug"] for page in pages}
+    for route in re.findall(r'href="/apps/__SITE_ID__/([^"]+)"', html_code):
+        if route not in route_slugs:
+            issues.append(f"Navigation points to an unrendered page: {route}.")
+            break
+    if "toggle.addEventListener('click'" not in html_code:
+        issues.append("The mobile navigation button has no implemented click action.")
+    for button in re.findall(r"<button\\b([^>]*)>", html_code, flags=re.IGNORECASE):
+        if "menu-toggle" not in button and not re.search(r"\\bonclick=|\\btype=[\\"']submit[\\"']|\\bdata-action=", button, flags=re.IGNORECASE):
+            issues.append("A visible button has no implemented action.")
+            break
     for match in re.finditer(r"<img\b([^>]*)>", html_code, flags=re.IGNORECASE):
         if not re.search(r'\balt=', match.group(1), flags=re.IGNORECASE):
             issues.append("An image is missing alternative text.")
             break
-    if not data.get("images") and not data.get("background_image"):
-        warnings.append("No verified image asset was supplied or generated; the design uses a deliberate graphic composition instead of unrelated stock photography.")
+    site_type = _text(data.get("type"), 40).lower()
+    image_required_types = {"agency", "saas", "store", "restaurant", "real_estate", "portfolio", "education", "events", "fitness", "booking"}
+    hero_image_match = re.search(
+        r'<div class="hero-image"><img\\s+src="([^"]+)"',
+        html_code,
+        flags=re.IGNORECASE,
+    )
+    if site_type in image_required_types and not hero_image_match:
+        issues.append("A real hero image is required for this website category; publishing is blocked until a verified image is supplied or generated.")
+    elif not hero_image_match:
+        warnings.append("No real hero image is present; the site will not substitute a decorative graphic or unrelated stock photo.")
     for page in pages:
-        if page["slug"] not in {"home", "contact", "about"} and not page.get("blocks"):
-            warnings.append(f'Page "{page["name"]}" has no detailed section content yet; provide the missing copy or refine the brief.')
-    if not _safe_contact_links(data.get("contact_details")):
-        warnings.append("No verified public contact destination was supplied; visitors cannot contact the business from this website yet.")
+        if page["slug"] == "home":
+            continue
+        if page["slug"] == "contact":
+            if not _safe_contact_links(data.get("contact_details")):
+                issues.append("The Contact page has no verified public contact destination. Supply an email, phone, WhatsApp or social URL before publishing.")
+        elif page["slug"] == "about":
+            if not _text(data.get("about_text"), 50000) and not page.get("blocks"):
+                issues.append('The About page has no owner-provided story or meaningful section content.')
+        elif not page.get("blocks") or not any(
+            block.get("heading") or block.get("body") or block.get("items")
+            for block in page.get("blocks", [])
+        ):
+            issues.append(f'Page "{page["name"]}" has no meaningful section content; publishing is blocked.')
     missing_content = data.get("content_requirements") if isinstance(data.get("content_requirements"), list) else []
     if missing_content:
-        warnings.append("The owner still needs to provide: " + "; ".join(_text(item, 90) for item in missing_content[:4] if isinstance(item, str)))
+        issues.append("Required owner content is missing: " + "; ".join(_text(item, 90) for item in missing_content[:4] if isinstance(item, str)))
 
     if data.get("forms_requested"):
-        warnings.append("A visitor form was requested, but this renderer does not yet have a verified form-submission endpoint. No fake form or success state was added.")
+        issues.append("A visitor form was requested, but no verified form-submission endpoint is configured. Configure the endpoint before publishing the form.")
     features = data.get("features") if isinstance(data.get("features"), list) else []
     unsupported_terms = ("checkout", "payment", "login", "registration", "authentication", "customer account", "database", "live search")
     requested = []
