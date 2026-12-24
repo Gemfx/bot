@@ -351,12 +351,17 @@ def website_quality_audit(html_code: str, data: dict) -> dict:
             if not _safe_contact_links(data.get("contact_details")):
                 issues.append("The Contact page has no verified public contact destination. Supply an email, phone, WhatsApp or social URL before publishing.")
         elif page["slug"] == "about":
-            if not _text(data.get("about_text"), 50000) and not page.get("blocks"):
+            about_has_blocks = any(
+                block.get("body") or block.get("items")
+                or (block.get("image_brief") and len(data.get("images") if isinstance(data.get("images"), list) else []) > 1)
+                for block in page.get("blocks", [])
+            )
+            if not _text(data.get("about_text"), 50000) and not about_has_blocks:
                 issues.append('The About page has no owner-provided story or meaningful section content.')
         elif not page.get("blocks") or not any(
             block.get("body")
             or block.get("items")
-            or (block.get("image_brief") and len(data.get("images", [])) > 1)
+            or (block.get("image_brief") and len(data.get("images") if isinstance(data.get("images"), list) else []) > 1)
             for block in page.get("blocks", [])
         ):
             issues.append(f'Page "{page["name"]}" has no meaningful section content; publishing is blocked.')
