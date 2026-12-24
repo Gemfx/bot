@@ -39,8 +39,11 @@ class WebsiteImageGenerationTests(unittest.TestCase):
             ),
         )
         fake_google = types.ModuleType("google")
-        fake_google.genai = fake_genai
-        return patch.dict(sys.modules, {"google": fake_google}), calls
+        fake_genai_module = types.ModuleType("google.genai")
+        fake_genai_module.Client = fake_genai.Client
+        fake_genai_module.types = fake_genai.types
+        fake_google.genai = fake_genai_module
+        return patch.dict(sys.modules, {"google": fake_google, "google.genai": fake_genai_module}), calls
 
     def test_logo_generation_requires_api_key(self):
         with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False):
