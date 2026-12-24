@@ -158,6 +158,25 @@ class WebsiteDesignEngineTests(unittest.TestCase):
         self.assertIn("about", joined)
         self.assertIn("contact", joined)
 
+    def test_quality_gate_rejects_placeholder_copy_and_heading_only_sections(self):
+        data = {
+            "title": "Demo",
+            "desc": "A real business description for a creative studio.",
+            "type": "agency",
+            "images": ["https://cdn.example.com/hero.jpg"],
+            "pages": [
+                {"name": "Home"},
+                {"name": "Services", "content_blocks": [{"heading": "Our services", "body": "", "items": []}]},
+                {"name": "About", "content_blocks": [{"heading": "About us", "body": "", "items": []}]},
+            ],
+            "about_text": "",
+            "contact_details": {"email": "hello@example.com"},
+        }
+        report = website_quality_audit(render_designed_website(data), data)
+        self.assertFalse(report["passed"])
+        self.assertTrue(any("Services" in issue for issue in report["issues"]))
+        self.assertTrue(any("About" in issue for issue in report["issues"]))
+
     def test_quality_audit_discloses_missing_real_integrations(self):
         data = {
             "title": "Demo",
