@@ -3752,7 +3752,7 @@ async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
         brief = context.user_data.setdefault("logo_brief", {})
         extra = choice[:700]
         existing = brief.get("instructions", "")
-        brief["instructions"] = (existing + "\\nAdditional requested changes: " + extra).strip() if existing else "Additional requested changes: " + extra
+        brief["instructions"] = (existing + "\nAdditional requested changes: " + extra).strip() if existing else "Additional requested changes: " + extra
         context.user_data["logo_stage"] = "confirmation"
         summary = (
             "📝 **Updated logo instructions**\n\n"
