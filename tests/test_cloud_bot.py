@@ -384,7 +384,9 @@ class MiniAppSafetyTests(unittest.TestCase):
         self.assertIn('aria-label="Main navigation"', html)
         self.assertIn('.skip-link:focus', html)
         self.assertIn(':focus-visible', html)
-        self.assertIn('alt="Demo Studio featured image"', html)
+        self.assertNotIn('alt="Demo Studio featured image"', html)
+        self.assertNotIn("images.unsplash.com", html)
+        self.assertIn('class="hero no-hero-image"', html)
 
     def test_mobile_navigation_starts_hidden_until_menu_is_opened(self):
         html = cloud_bot.render_interactive_webapp({"type": "agency"})
