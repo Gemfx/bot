@@ -3794,7 +3794,7 @@ async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
         keyboard = InlineKeyboardMarkup([[
             InlineKeyboardButton("📨 Send", callback_data="logo:send"),
             InlineKeyboardButton("✏️ Edit", callback_data="logo:edit"),
-        ]])
+        ], [InlineKeyboardButton("⏭️ Skip logo", callback_data="logo:skip")]])
         await update.effective_message.reply_text(summary, reply_markup=keyboard, parse_mode="Markdown")
         return STEP_ASSETS
     if stage == "revision":
