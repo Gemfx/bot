@@ -3441,9 +3441,16 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     project for project in USER_WEB_PROJECTS[user_id]
                     if project.get("site_id") != site_id
                 ]
-        await update.message.reply_text(
-            "❌ We couldn’t complete your Mini-App build. Please try again. If the problem continues, contact the administrator."
-        )
+        error_text = str(exc).lower()
+        if "gemini_api_key" in error_text:
+            failure_message = "❌ AI image generation is not configured. Add a valid GEMINI_API_KEY in Render Environment, confirm image-model access/quota, then redeploy."
+        elif "quota" in error_text or "rate limit" in error_text:
+            failure_message = "❌ Gemini image quota/rate limit was reached. Check Google AI Studio usage or billing before retrying."
+        elif "hero image" in error_text or "image url" in error_text or "image endpoint" in error_text:
+            failure_message = "❌ The required website imagery could not be generated or verified. Check the Render logs and image-storage configuration before retrying."
+        else:
+            failure_message = "❌ We couldn’t complete your Mini-App build. Please try again. If the problem continues, contact the administrator."
+        await update.message.reply_text(failure_message)
     return ConversationHandler.END
 
 async def build_step_style(update: Update, context: ContextTypes.DEFAULT_TYPE):
