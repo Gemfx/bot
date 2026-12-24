@@ -3368,7 +3368,14 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     parsed_asset_base = urlparse(asset_base_url)
                     if parsed_asset_base.scheme != "https" or not parsed_asset_base.hostname:
                         raise RuntimeError("A public HTTPS service URL is unavailable for section images.")
-                    existing_images.append(f"{asset_base_url}/assets/{site_id}/{asset_name}.jpg")
+                    section_public_url = f"{asset_base_url}/assets/{site_id}/{asset_name}.jpg"
+                    section_public_response = await asyncio.to_thread(requests.get, section_public_url, timeout=20)
+                    section_public_response.raise_for_status()
+                    if not section_public_response.headers.get("Content-Type", "").lower().startswith("image/jpeg"):
+                        raise RuntimeError("The public section image endpoint did not return image/jpeg.")
+                    if section_public_response.content != section_bytes:
+                        raise RuntimeError("The public section image URL returned different or incomplete image bytes.")
+                    existing_images.append(section_public_url)
                 except Exception as section_error:
                     image_warnings.append("One requested section image could not be published; no unrelated image was substituted.")
                     print(f"[!] Section image {image_index} failed: {type(section_error).__name__}")
