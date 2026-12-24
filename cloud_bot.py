@@ -3500,7 +3500,7 @@ async def build_step_guided_details(update: Update, context: ContextTypes.DEFAUL
     context.user_data["awaiting_asset_kind"] = "logo"
     await update.effective_message.reply_text(
         "🖼️ **Brand assets — optional**\\n\\nUpload your logo first, or choose Generate AI logo / Skip logo. Then you can upload a background image for the whole website, including About and Contact.",
-        reply_markup=ReplyKeyboardMarkup([["✨ Generate AI logo", "Skip logo"], ["Skip background", "🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True),
+        reply_markup=ReplyKeyboardMarkup([["✨ Generate AI logo", "Skip logo"]], resize_keyboard=True, one_time_keyboard=True),
         parse_mode="Markdown",
     )
     return STEP_ASSETS
@@ -3508,8 +3508,8 @@ async def build_step_guided_details(update: Update, context: ContextTypes.DEFAUL
 
 async def _finish_builder_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
-        "Upload a background image for the website (including About and Contact), or choose Skip background / Build website.",
-        reply_markup=ReplyKeyboardMarkup([["Skip background"], ["🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True),
+        "Upload a background image for the website (including About and Contact). Tap Upload background, then attach a JPG, PNG or WEBP image. Or choose Skip background / Build website.",
+        reply_markup=ReplyKeyboardMarkup([["📤 Upload background"], ["Skip background", "🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True),
     )
     context.user_data["awaiting_asset_kind"] = "background"
     return STEP_ASSETS
@@ -3819,6 +3819,12 @@ async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if choice == "Skip logo":
         context.user_data.pop("logo_stage", None)
         return await _finish_builder_assets(update, context)
+    if choice == "📤 Upload background":
+        context.user_data["awaiting_asset_kind"] = "background"
+        await update.effective_message.reply_text(
+            "📤 Send your background image now as a photo or as an image file (JPG, PNG or WEBP). Maximum size: 8 MB."
+        )
+        return STEP_ASSETS
     if choice == "Skip background":
         context.user_data["awaiting_asset_kind"] = "done"
         await update.effective_message.reply_text("No background image selected. Your colour and design system will still apply throughout the site.", reply_markup=ReplyKeyboardMarkup([["🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True))
