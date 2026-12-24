@@ -1078,7 +1078,8 @@ class BuildErrorPrivacyTests(unittest.IsolatedAsyncioTestCase):
 
         replies = [call.args[0] for call in message.reply_text.await_args_list]
         self.assertEqual(len(replies), 2)
-        self.assertIn("couldn’t complete your Mini-App build", replies[-1])
+        self.assertIn("AI image generation is not configured", replies[-1])
+        self.assertNotIn("test-secret", replies[-1])
         self.assertNotIn("private storage endpoint details", replies[-1])
 
 
