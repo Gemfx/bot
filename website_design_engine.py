@@ -302,7 +302,10 @@ def website_quality_audit(html_code: str, data: dict) -> dict:
     warnings = []
     if not isinstance(html_code, str) or not html_code.strip():
         return {"passed": False, "issues": ["Generated HTML is empty."], "warnings": []}
-    pages = _clean_page_records(data if isinstance(data, dict) else {})
+    data = data if isinstance(data, dict) else {}
+    pages = _clean_page_records(data)
+    if not any(page["slug"] == "contact" for page in pages):
+        pages.append({"name": "Contact", "slug": "contact", "purpose": "Contact details and enquiries.", "blocks": []})
     if len(pages) < 2:
         warnings.append("Only one content page was provided; the owner may want to add more pages.")
     for page in pages:
