@@ -325,8 +325,9 @@ def website_quality_audit(html_code: str, data: dict) -> dict:
             break
     if "toggle.addEventListener('click'" not in html_code:
         issues.append("The mobile navigation button has no implemented click action.")
-    for button in re.findall(r"<button\b([^>]*)>", html_code, flags=re.IGNORECASE):
-        if "menu-toggle" not in button and not re.search(r"\bonclick=|\btype=[\\"']submit[\\"']|\\bdata-action=", button, flags=re.IGNORECASE):
+    for button in re.findall(r"<button\\b([^>]*)>", html_code, flags=re.IGNORECASE):
+        button_lower = button.lower()
+        if "menu-toggle" not in button and "onclick=" not in button_lower and 'type="submit"' not in button_lower and "data-action=" not in button_lower:
             issues.append("A visible button has no implemented action.")
             break
     for match in re.finditer(r"<img\b([^>]*)>", html_code, flags=re.IGNORECASE):
