@@ -351,11 +351,13 @@ def website_quality_audit(html_code: str, data: dict) -> dict:
     )
     if site_type == "agency":
         home_page = next((page for page in pages if page["slug"] == "home"), None)
-        home_headings = " ".join(
-            block.get("heading", "") for block in (home_page or {}).get("blocks", [])
-        ).casefold()
-        if not any(term in home_headings for term in ("why choose", "why us", "our difference", "why work with")):
-            issues.append("The agency homepage needs a meaningful Why Choose Us section.")
+        home_has_why = any(
+            any(term in block.get("heading", "").casefold() for term in ("why choose", "why us", "our difference", "why work with"))
+            and (block.get("body") or block.get("items"))
+            for block in (home_page or {}).get("blocks", [])
+        )
+        if not home_has_why:
+            issues.append("The agency homepage needs a meaningful Why Choose Us section with supporting content.")
         services_page = next((page for page in pages if page["slug"] in {"services", "offerings"}), None)
         if not services_page or not services_page.get("blocks"):
             issues.append("The agency Services page needs individual service descriptions.")
@@ -415,6 +417,13 @@ def website_quality_audit(html_code: str, data: dict) -> dict:
     found_placeholders = [phrase for phrase in placeholder_phrases if phrase in html_code.casefold()]
     if found_placeholders:
         issues.append("Generic placeholder copy was detected: " + ", ".join(found_placeholders[:3]) + ". Replace it with approved business content before publishing.")
+    for page in pages:
+        for block in page.get("blocks", []):
+            if block.get("heading") and not block.get("body") and not block.get("items") and not (
+                block.get("image_brief") and len(data.get("images") if isinstance(data.get("images"), list) else []) > 1
+            ):
+                issues.append(f'Page "{page["name"]}" contains an empty section: {block["heading"]}.')
+                break
     missing_content = data.get("content_requirements") if isinstance(data.get("content_requirements"), list) else []
     if missing_content:
         issues.append("Required owner content is missing: " + "; ".join(_text(item, 90) for item in missing_content[:4] if isinstance(item, str)))
