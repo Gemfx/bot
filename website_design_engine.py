@@ -354,10 +354,28 @@ def website_quality_audit(html_code: str, data: dict) -> dict:
             if not _text(data.get("about_text"), 50000) and not page.get("blocks"):
                 issues.append('The About page has no owner-provided story or meaningful section content.')
         elif not page.get("blocks") or not any(
-            block.get("heading") or block.get("body") or block.get("items")
+            block.get("body")
+            or block.get("items")
+            or (block.get("image_brief") and len(data.get("images", [])) > 1)
             for block in page.get("blocks", [])
         ):
             issues.append(f'Page "{page["name"]}" has no meaningful section content; publishing is blocked.')
+    placeholder_phrases = (
+        "lorem ipsum",
+        "your business here",
+        "your company name",
+        "insert your",
+        "replace this text",
+        "sample text",
+        "placeholder content",
+        "a website shaped around its purpose",
+        "a website built around your idea",
+        "a dedicated part of the website",
+        "contact details have not been provided yet",
+    )
+    found_placeholders = [phrase for phrase in placeholder_phrases if phrase in html_code.casefold()]
+    if found_placeholders:
+        issues.append("Generic placeholder copy was detected: " + ", ".join(found_placeholders[:3]) + ". Replace it with approved business content before publishing.")
     missing_content = data.get("content_requirements") if isinstance(data.get("content_requirements"), list) else []
     if missing_content:
         issues.append("Required owner content is missing: " + "; ".join(_text(item, 90) for item in missing_content[:4] if isinstance(item, str)))
