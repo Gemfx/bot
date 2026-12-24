@@ -207,36 +207,49 @@ def generate_logo_data_uri(title: str, description: str, site_type: str, design_
         return None
 
 
-def generate_hero_image_data_uri(title: str, description: str, site_type: str, design_style: str, design_direction: str = "", image_brief: str = "") -> str | None:
-    """Return a compressed JPEG data URI, or None when generation is unavailable."""
+def generate_hero_image_data_uri(title: str, description: str, site_type: str, design_style: str, design_direction: str = "", image_brief: str = "") -> str:
+    """Generate a real, compressed hero photograph; failures are explicit and must block publishing."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
-        return None
-    try:
-        from google import genai
-        from PIL import Image
-
-        prompt = (
-            "Create a polished, premium-quality website hero photograph. "
-            "Create a distinctive, industry-specific editorial hero image, not a generic stock-photo cliché. "
-            "It must be a realistic commercial photograph, not a website screenshot, dashboard, generic UI, "
-            "collage, and contain no text, letters, logos, watermarks or UI unless the brief explicitly requests a real interface. "
-            f"Business/website name: {str(title)[:100]}. "
-            f"Business description: {str(description)[:700]}. "
-            f"Business category: {str(site_type)[:60]}. "
-            f"Design style: {str(design_style)[:50]}. "
-            f"Art direction: {str(design_direction)[:700]}. "
-            f"Specific image brief: {str(image_brief)[:350]}. "
-            "Show a subject, setting and visual atmosphere that directly communicate this business and its audience. "
-            "Avoid unrelated props, repeated generic office-team scenes and default technology dashboards. "
-            "Compose with a clear focal point, considered lighting and intentional negative space for responsive cropping."
+        raise RuntimeError(
+            "Hero image generation is not configured. Add GEMINI_API_KEY to the Render environment and redeploy."
         )
-        client = genai.Client(api_key=api_key)
-        model = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image").strip() or "gemini-3.1-flash-image"
+    from google import genai
+    from google.genai import types
+    from PIL import Image
+
+    prompt = (
+        "Create a polished, premium-quality commercial website photograph, not a graphic placeholder. "
+        "Use a distinct, industry-specific editorial art direction grounded in the business and audience. "
+        "Do not create a website screenshot, dashboard, generic UI, collage, text, letters, logo or watermark. "
+        f"Business: {str(title)[:100]}. "
+        f"Business description: {str(description)[:900]}. "
+        f"Business category: {str(site_type)[:60]}. "
+        f"Design style: {str(design_style)[:50]}. "
+        f"Art direction: {str(design_direction)[:900]}. "
+        f"Specific image brief: {str(image_brief)[:500]}. "
+        "Show a believable subject, setting and visual atmosphere that directly communicate this business. "
+        "Avoid unrelated props, generic office-team stock clichés and default technology dashboards. "
+        "Use considered lighting, a clear focal point and intentional negative space for responsive cropping."
+    )
+    model = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image").strip() or "gemini-3.1-flash-image"
+    try:
+        client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(
+                timeout=90_000,
+                retry_options=types.HttpRetryOptions(attempts=1),
+            ),
+        )
         response = client.interactions.create(
             model=model,
             input=prompt,
-            response_format={"type": "image", "mime_type": "image/png", "aspect_ratio": "16:9", "image_size": "1K"},
+            response_format={
+                "type": "image",
+                "mime_type": "image/png",
+                "aspect_ratio": "16:9",
+                "image_size": "1K",
+            },
         )
         raw, _mime = _image_bytes_from_interaction(response)
         with Image.open(io.BytesIO(raw)) as source:
@@ -244,9 +257,32 @@ def generate_hero_image_data_uri(title: str, description: str, site_type: str, d
             image = source.convert("RGB")
         image.thumbnail((1600, 900), Image.Resampling.LANCZOS)
         output = io.BytesIO()
-        image.save(output, format="JPEG", quality=82, optimize=True)
-        encoded = base64.b64encode(output.getvalue()).decode("ascii")
-        return "data:image/jpeg;base64," + encoded if len(encoded) <= 3_500_000 else None
+        image.save(output, format="JPEG", quality=84, optimize=True)
+        image_bytes = output.getvalue()
+        if not image_bytes:
+            raise RuntimeError("Gemini returned an empty hero image.")
+        if len(image_bytes) > 3_500_000:
+            raise RuntimeError("The generated hero image exceeds the 3.5 MB publishing limit.")
+        encoded = base64.b64encode(image_bytes).decode("ascii")
+        return "data:image/jpeg;base64," + encoded
     except Exception as exc:
-        print(f"[!] Optional AI hero image generation failed: {type(exc).__name__}")
-        return None
+        provider_message = str(exc).strip() or repr(exc)
+        if api_key:
+            provider_message = provider_message.replace(api_key, "[REDACTED]")
+        provider_message = provider_message[:1200]
+        logger.error(
+            "[Gemini hero image generation] failed: model=%s exception=%s detail=%s",
+            model,
+            type(exc).__name__,
+            provider_message,
+        )
+        if isinstance(exc, RuntimeError):
+            raise
+        lowered = provider_message.lower()
+        if "429" in lowered or "quota" in lowered or "rate" in lowered:
+            raise RuntimeError("Gemini hero image quota/rate limit reached. Check Google AI Studio usage or billing.") from exc
+        if "403" in lowered or "401" in lowered or "api key" in lowered or "permission" in lowered:
+            raise RuntimeError("Gemini rejected the API key or image-generation permission. Check GEMINI_API_KEY and model access.") from exc
+        raise RuntimeError(
+            f"Gemini hero image generation failed ({type(exc).__name__}). Check Render logs for the provider detail."
+        ) from exc
