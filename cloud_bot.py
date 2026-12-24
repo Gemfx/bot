@@ -404,8 +404,15 @@ def download_projects_index() -> list:
 USER_WEB_PROJECTS = {}
 SITE_REQUEST_RATE_LIMIT = {}
 SITE_REQUEST_IDEMPOTENCY = {}
-COINGECKO_COIN_CATALOGUE = []
+# Crypto provider caches are process-local and deliberately short-lived.
+COINGECKO_COIN_CATALOGUE = []  # legacy variable name retained for builder compatibility
 COINGECKO_CATALOGUE_FETCHED_AT = 0
+CRYPTO_SEARCH_CACHE = {}
+CRYPTO_PRICE_CACHE = {}
+BINANCE_SYMBOLS_CACHE = {"fetched_at": 0, "symbols": set()}
+CRYPTO_SEARCH_TTL = 15 * 60
+CRYPTO_PRICE_TTL = 60
+CRYPTO_CATALOGUE_TTL = 6 * 60 * 60
 
 STEP_TYPE, STEP_TITLE, STEP_DESC, STEP_ITEMS, STEP_THEME, STEP_STYLE, STEP_PROMPT, STEP_PROMPT_REVIEW, STEP_PROMPT_DETAILS, STEP_ASSETS, STEP_GUIDED_DETAILS = range(11)
 
@@ -1695,65 +1702,172 @@ filterListings();
 </script></body></html>""".replace("__APP_CONFIG__", config)
 
 
-COINGECKO_CATALOGUE_TTL = 6 * 60 * 60
-
-def get_coingecko_coin_catalogue():
-    """Return the full CoinGecko coin list, cached to avoid downloading it per request."""
+def get_coinpaprika_coin_catalogue():
+    """Return CoinPaprika's available coin catalogue, cached for six hours."""
     global COINGECKO_COIN_CATALOGUE, COINGECKO_CATALOGUE_FETCHED_AT
     now = time.time()
-    if COINGECKO_COIN_CATALOGUE and now - COINGECKO_CATALOGUE_FETCHED_AT < COINGECKO_CATALOGUE_TTL:
+    if COINGECKO_COIN_CATALOGUE and now - COINGECKO_CATALOGUE_FETCHED_AT < CRYPTO_CATALOGUE_TTL:
         return COINGECKO_COIN_CATALOGUE
-    response = requests.get(
-        "https://api.coingecko.com/api/v3/coins/list",
-        params={"include_platform": "false"},
-        timeout=20,
-    )
+    response = requests.get("https://api.coinpaprika.com/v1/coins", timeout=10)
     response.raise_for_status()
-    catalogue = response.json()
-    if not isinstance(catalogue, list):
-        raise ValueError("CoinGecko returned an invalid coin catalogue.")
+    payload = response.json()
+    if not isinstance(payload, list):
+        raise ValueError("CoinPaprika returned an invalid coin catalogue.")
+    catalogue = [
+        {"id": str(item.get("id", "")), "name": str(item.get("name", "")),
+         "symbol": str(item.get("symbol", "")).upper()}
+        for item in payload
+        if item.get("id") and item.get("name") and item.get("symbol")
+        and item.get("is_active", True)
+    ]
+    catalogue.sort(key=lambda item: (item["name"].casefold(), item["symbol"], item["id"]))
     COINGECKO_COIN_CATALOGUE = catalogue
     COINGECKO_CATALOGUE_FETCHED_AT = now
     return catalogue
 
 
+def _binance_trading_symbols():
+    """Cache Binance spot trading pairs used only as a price fallback."""
+    cached = BINANCE_SYMBOLS_CACHE
+    if cached["symbols"] and time.time() - cached["fetched_at"] < CRYPTO_CATALOGUE_TTL:
+        return cached["symbols"]
+    response = requests.get("https://api.binance.com/api/v3/exchangeInfo", timeout=10)
+    response.raise_for_status()
+    payload = response.json()
+    symbols = {
+        item.get("symbol", "")
+        for item in payload.get("symbols", [])
+        if item.get("status") == "TRADING" and item.get("isSpotTradingAllowed", True)
+    }
+    cached["symbols"] = symbols
+    cached["fetched_at"] = time.time()
+    return symbols
+
+
+def _resolve_binance_symbol(term: str):
+    """Resolve an exact Binance base-asset ticker when CoinPaprika search is unavailable."""
+    clean = re.sub(r"[^A-Za-z0-9]", "", (term or "")).upper()
+    if not clean:
+        return None
+    symbols = _binance_trading_symbols()
+    for quote in ("USDT", "USDC", "FDUSD"):
+        pair = clean + quote
+        if pair in symbols:
+            return {"id": "binance:" + clean, "name": clean, "symbol": clean, "binance_pair": pair}
+    return None
+
+
 def resolve_crypto_coin(query: str):
-    """Resolve a ticker, coin name, or CoinGecko ID against the full catalogue."""
-    term = (query or "").strip().casefold()
+    """Resolve a coin name, ticker, or provider ID using CoinPaprika, with Binance search fallback."""
+    term = (query or "").strip()
     if not term:
         return {"status": "missing"}
-    coins = get_coingecko_coin_catalogue()
-    exact_id = [coin for coin in coins if str(coin.get("id", "")).casefold() == term]
-    exact_name = [coin for coin in coins if str(coin.get("name", "")).casefold() == term]
-    exact_symbol = [coin for coin in coins if str(coin.get("symbol", "")).casefold() == term]
-    matches = exact_id or exact_name or exact_symbol
-    if not matches:
-        partial = [
-            coin for coin in coins
-            if term in str(coin.get("name", "")).casefold()
-            or term in str(coin.get("symbol", "")).casefold()
+    cache_key = term.casefold()
+    cached = CRYPTO_SEARCH_CACHE.get(cache_key)
+    if cached and time.time() - cached[0] < CRYPTO_SEARCH_TTL:
+        return cached[1]
+    try:
+        response = requests.get(
+            "https://api.coinpaprika.com/v1/search",
+            params={"q": term, "c": "currencies", "limit": 8},
+            timeout=10,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        currencies = payload.get("currencies", []) if isinstance(payload, dict) else []
+        matches = [
+            {"id": str(item.get("id", "")), "name": str(item.get("name", "")),
+             "symbol": str(item.get("symbol", "")).upper()}
+            for item in currencies if item.get("id") and item.get("name") and item.get("symbol")
         ]
-        matches = partial[:8]
-    # A ticker can be shared by unrelated assets. Never silently pick an arbitrary match.
-    unique = {coin.get("id"): coin for coin in matches if coin.get("id")}
-    matches = list(unique.values())
-    if not matches:
-        return {"status": "not_found"}
-    if len(matches) > 1:
-        return {"status": "ambiguous", "matches": matches[:8]}
-    return {"status": "ok", "coin": matches[0]}
+        exact_id = [coin for coin in matches if coin["id"].casefold() == cache_key]
+        exact_name = [coin for coin in matches if coin["name"].casefold() == cache_key]
+        exact_symbol = [coin for coin in matches if coin["symbol"].casefold() == cache_key]
+        matches = exact_id or exact_name or exact_symbol or matches
+        unique = {coin["id"]: coin for coin in matches}
+        matches = list(unique.values())[:8]
+        if len(matches) == 1:
+            result = {"status": "ok", "coin": matches[0]}
+        elif len(matches) > 1:
+            result = {"status": "ambiguous", "matches": matches}
+        else:
+            result = {"status": "not_found"}
+    except requests.RequestException as exc:
+        print(f"[!] CoinPaprika search unavailable ({type(exc).__name__}); trying Binance symbol search.")
+        try:
+            fallback = _resolve_binance_symbol(term)
+        except requests.RequestException as fallback_exc:
+            print(f"[!] Binance symbol search unavailable: {type(fallback_exc).__name__}")
+            raise
+        result = {"status": "ok", "coin": fallback} if fallback else {"status": "not_found"}
+    CRYPTO_SEARCH_CACHE[cache_key] = (time.time(), result)
+    return result
+
+
+def _fetch_binance_usd_price(symbol: str) -> float | None:
+    """Get a public Binance spot price, preferring stablecoin-quoted pairs."""
+    clean = re.sub(r"[^A-Za-z0-9]", "", (symbol or "")).upper()
+    if not clean:
+        return None
+    symbols = _binance_trading_symbols()
+    for quote in ("USDT", "USDC", "FDUSD"):
+        pair = clean + quote
+        if pair not in symbols:
+            continue
+        response = requests.get(
+            "https://api.binance.com/api/v3/ticker/price",
+            params={"symbol": pair},
+            timeout=8,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        value = payload.get("price") if isinstance(payload, dict) else None
+        if value is not None:
+            return float(value)
+    return None
 
 
 def fetch_crypto_price_by_id(coin_id: str) -> float | None:
-    response = requests.get(
-        "https://api.coingecko.com/api/v3/simple/price",
-        params={"ids": coin_id, "vs_currencies": "usd"},
-        timeout=10,
-    )
-    response.raise_for_status()
-    payload = response.json()
-    price = payload.get(coin_id, {}).get("usd") if isinstance(payload, dict) else None
-    return float(price) if price is not None else None
+    """Fetch a USD price from CoinPaprika, falling back to Binance spot markets."""
+    now = time.time()
+    cached = CRYPTO_PRICE_CACHE.get(str(coin_id))
+    if cached and now - cached[0] < CRYPTO_PRICE_TTL:
+        return cached[1]
+    if str(coin_id).startswith("binance:"):
+        price = _fetch_binance_usd_price(str(coin_id).split(":", 1)[1])
+        if price is not None:
+            CRYPTO_PRICE_CACHE[str(coin_id)] = (now, price)
+        return price
+    primary_error = None
+    try:
+        response = requests.get(
+            f"https://api.coinpaprika.com/v1/tickers/{coin_id}",
+            params={"quotes": "USD"},
+            timeout=8,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        price = payload.get("quotes", {}).get("USD", {}).get("price") if isinstance(payload, dict) else None
+        if price is not None:
+            value = float(price)
+            CRYPTO_PRICE_CACHE[str(coin_id)] = (now, value)
+            return value
+    except (requests.RequestException, ValueError, TypeError) as exc:
+        primary_error = exc
+        print(f"[!] CoinPaprika price unavailable for {coin_id}: {type(exc).__name__}")
+    symbol = str(coin_id).split("-", 1)[0]
+    try:
+        price = _fetch_binance_usd_price(symbol)
+        if price is not None:
+            CRYPTO_PRICE_CACHE[str(coin_id)] = (now, price)
+            return price
+    except requests.RequestException as exc:
+        print(f"[!] Binance price fallback unavailable for {symbol}: {type(exc).__name__}")
+        if primary_error is None:
+            raise
+    if primary_error and not isinstance(primary_error, requests.HTTPError):
+        raise primary_error
+    return None
 
 
 def fetch_pair_price(symbol: str, asset_type: str = "crypto") -> float | None:
@@ -2869,14 +2983,14 @@ async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             catalogue = await asyncio.to_thread(fetch_coingecko_coin_catalogue)
         except Exception as exc:
-            print(f"[!] CoinGecko catalogue unavailable: {exc}")
+            print(f"[!] coin catalogue unavailable: {exc}")
             catalogue = []
         if catalogue:
             context.user_data["coin_catalogue"] = catalogue
             context.user_data["coin_selected"] = set()
             context.user_data["coin_page"] = 0
             await update.effective_message.reply_text(
-                f"🪙 **Step 4 of 5: Choose Crypto Assets**\n\nCoinGecko returned {len(catalogue):,} supported coins and tokens. Select individual assets, or choose **Select All Supported Coins**. Browse using the page buttons.",
+                f"🪙 **Step 4 of 5: Choose Crypto Assets**\n\nCoinPaprika returned {len(catalogue):,} supported coins and tokens. Select individual assets, or choose **Select All Supported Coins**. Browse using the page buttons.",
                 reply_markup=crypto_coin_keyboard(context),
                 parse_mode="Markdown"
             )
@@ -2914,25 +3028,8 @@ async def build_step_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def fetch_coingecko_coin_catalogue():
-    global COINGECKO_COIN_CATALOGUE, COINGECKO_CATALOGUE_FETCHED_AT
-    if COINGECKO_COIN_CATALOGUE and time.time() - COINGECKO_CATALOGUE_FETCHED_AT < 21600:
-        return COINGECKO_COIN_CATALOGUE
-    response = requests.get(
-        "https://api.coingecko.com/api/v3/coins/list",
-        params={"include_platform": "false"},
-        headers={"accept": "application/json"},
-        timeout=25,
-    )
-    response.raise_for_status()
-    payload = response.json()
-    catalogue = [
-        {"id": str(item.get("id", "")), "name": str(item.get("name", "")), "symbol": str(item.get("symbol", "")).upper()}
-        for item in payload if item.get("id") and item.get("name") and item.get("symbol")
-    ]
-    catalogue.sort(key=lambda item: (item["name"].casefold(), item["symbol"], item["id"]))
-    COINGECKO_COIN_CATALOGUE = catalogue
-    COINGECKO_CATALOGUE_FETCHED_AT = time.time()
-    return catalogue
+    """Backward-compatible name; the builder now loads its assets from CoinPaprika."""
+    return get_coinpaprika_coin_catalogue()
 
 
 def crypto_coin_keyboard(context: ContextTypes.DEFAULT_TYPE):
@@ -3725,11 +3822,11 @@ async def tg_social_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 CRYPTO_POPULAR_COINS = [
-    ("Bitcoin", "bitcoin", "BTC"), ("Ethereum", "ethereum", "ETH"),
-    ("Tether", "tether", "USDT"), ("BNB", "binancecoin", "BNB"),
-    ("XRP", "ripple", "XRP"), ("Solana", "solana", "SOL"),
-    ("Dogecoin", "dogecoin", "DOGE"), ("Cardano", "cardano", "ADA"),
-    ("TRON", "tron", "TRX"), ("Shiba Inu", "shiba-inu", "SHIB"),
+    ("Bitcoin", "btc-bitcoin", "BTC"), ("Ethereum", "eth-ethereum", "ETH"),
+    ("Tether", "usdt-tether", "USDT"), ("BNB", "bnb-binance-coin", "BNB"),
+    ("XRP", "xrp-xrp", "XRP"), ("Solana", "sol-solana", "SOL"),
+    ("Dogecoin", "doge-dogecoin", "DOGE"), ("Cardano", "ada-cardano", "ADA"),
+    ("TRON", "trx-tron", "TRX"), ("Shiba Inu", "shib-shiba-inu", "SHIB"),
 ]
 
 
@@ -3778,7 +3875,7 @@ async def crypto_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         return await query.edit_message_text("💹 Choose a cryptocurrency:", reply_markup=crypto_menu_keyboard())
     if len(action) == 2 and action[1] == "search":
         return await query.edit_message_text(
-            "🔎 To search the full CoinGecko catalogue, send the coin name, ticker or ID with the command.\n"
+            "🔎 To search the full supported coin catalogue, send the coin name, ticker or ID with the command.\n"
             "Example: /crypto pepe"
         )
     if len(action) == 3 and action[1] == "coin":
@@ -3813,10 +3910,10 @@ async def tg_crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         if resolved["status"] == "not_found":
             return await status.edit_text(
-                f"❌ I couldn't find “{query}” in the CoinGecko catalogue. Try the full name or coin ID."
+                f"❌ I couldn't find “{query}” in the supported coin catalogue. Try the full coin name or ticker."
             )
         if resolved["status"] != "ok":
-            return await status.edit_text("Please enter a cryptocurrency name, ticker or CoinGecko ID.")
+            return await status.edit_text("Please enter a cryptocurrency name, ticker or coin ID.")
         coin = resolved["coin"]
         price = await asyncio.to_thread(fetch_crypto_price_by_id, coin["id"])
         if price is None:
