@@ -167,7 +167,7 @@ class WebsiteDesignEngineTests(unittest.TestCase):
             "features": [{"name": "Customer login and checkout", "kind": "integration"}],
         }
         report = website_quality_audit(render_designed_website(data), data)
-        self.assertTrue(any("form-submission endpoint" in warning for warning in report["warnings"]))
+        self.assertTrue(any("form-submission endpoint" in issue for issue in report["issues"]))
         self.assertTrue(any("checkout" in warning.lower() for warning in report["warnings"]))
 
     def test_quality_audit_checks_pages_and_mobile_navigation(self):
@@ -185,7 +185,7 @@ class WebsiteDesignEngineTests(unittest.TestCase):
         html = render_designed_website(data)
         report = website_quality_audit(html, data)
         self.assertTrue(report["passed"], report["issues"])
-        self.assertTrue(any("image asset" in warning for warning in report["warnings"]))
+        self.assertTrue(any("hero image" in warning for warning in report["warnings"]))
         broken = html.replace('aria-label="Main navigation"', 'aria-label="Navigation"')
         report = website_quality_audit(broken, data)
         self.assertFalse(report["passed"])
