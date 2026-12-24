@@ -1750,7 +1750,7 @@ def _resolve_binance_symbol(term: str):
     if not clean:
         return None
     symbols = _binance_trading_symbols()
-    for quote in ("USDT", "USDC", "FDUSD", "BTC"):
+    for quote in ("USDT", "USDC", "FDUSD"):
         pair = clean + quote
         if pair in symbols:
             return {"id": "binance:" + clean, "name": clean, "symbol": clean, "binance_pair": pair}
@@ -3910,7 +3910,7 @@ async def tg_crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         if resolved["status"] == "not_found":
             return await status.edit_text(
-                f"❌ I couldn't find “{query}” in the crypto data provider catalogue. Try the full coin name or ticker."
+                f"❌ I couldn't find “{query}” in the supported coin catalogue. Try the full coin name or ticker."
             )
         if resolved["status"] != "ok":
             return await status.edit_text("Please enter a cryptocurrency name, ticker or coin ID.")
