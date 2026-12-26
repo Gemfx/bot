@@ -512,6 +512,7 @@ async def lifespan(app: FastAPI):
         await tg_app_global.start()
 
         tg_menu = [
+            BotCommand("start", "Open Shadowsmeinbot"),
             BotCommand("build", "Interactive Mini-App Builder"),
             BotCommand("myapps", "View your saved Mini-Apps"),
             BotCommand("edit", "Update an existing Mini-App"),
