@@ -3701,6 +3701,14 @@ def logo_skip_keyboard(include_retry=False):
         buttons.append(InlineKeyboardButton("🔄 Try again", callback_data="logo:retry"))
     return InlineKeyboardMarkup([buttons])
 
+def logo_action_keyboard(rows=None):
+    keyboard = list(rows or [])
+    keyboard.append([
+        InlineKeyboardButton("📨 Send", callback_data="logo:send"),
+        InlineKeyboardButton("⏭️ Skip logo", callback_data="logo:skip"),
+    ])
+    return InlineKeyboardMarkup(keyboard)
+
 async def _generate_logo_preview(update: Update, context: ContextTypes.DEFAULT_TYPE, revision: str = "", continue_previous: bool = False):
     brief = context.user_data.setdefault("logo_brief", {})
     if not os.getenv("GEMINI_API_KEY", "").strip():
@@ -3794,8 +3802,22 @@ async def build_logo_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         await query.edit_message_text("Style selected: " + parts[2].title() + ". Enter preferred colours, e.g. navy blue, electric purple and white. You can also type 'Any suitable colours'.")
         return STEP_ASSETS
     if len(parts) == 2 and parts[1] == "send":
-        if context.user_data.get("logo_stage") != "confirmation":
-            await query.message.reply_text("This logo confirmation has expired. Please start AI Logo Studio again.")
+        stage = context.user_data.get("logo_stage")
+        if not stage:
+            await query.message.reply_text("This logo session has expired. Please start AI Logo Studio again.")
+            return STEP_ASSETS
+        brief = context.user_data.setdefault("logo_brief", {})
+        build_data = context.user_data.setdefault("build_data", {})
+        brief.setdefault("brand_name", str(build_data.get("title", "")).strip())
+        brief.setdefault("tagline", str(build_data.get("tagline", "")).strip())
+        brief.setdefault("industry", str(build_data.get("type", "Business")).strip())
+        brief.setdefault("description", str(build_data.get("desc", "")).strip())
+        brief.setdefault("style", "modern")
+        brief.setdefault("colours", "")
+        brief.setdefault("symbol_preferences", "")
+        brief.setdefault("instructions", "")
+        if not brief.get("brand_name"):
+            await query.message.reply_text("Please add a brand name before sending your logo brief.")
             return STEP_ASSETS
         context.user_data.pop("logo_stage", None)
         return await _generate_logo_preview(update, context)
@@ -3805,7 +3827,8 @@ async def build_logo_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             return STEP_ASSETS
         context.user_data["logo_stage"] = "logo_edit"
         await query.message.reply_text(
-            "✏️ Tell me what you want to change in the logo. You can adjust the colours, style, symbol, typography, layout, or add anything you want me to avoid."
+            "✏️ Tell me what you want to change in the logo. You can adjust the colours, style, symbol, typography, layout, or add anything you want me to avoid.",
+            reply_markup=logo_action_keyboard(),
         )
         return STEP_ASSETS
     candidates = context.user_data.get("logo_candidates", [])
@@ -3828,7 +3851,7 @@ async def build_logo_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return await _generate_logo_preview(update, context, revision="Create a clearly different original alternative concept for this same brand. Explore a new visual direction.")
     if len(parts) >= 2 and parts[1] == "revise":
         context.user_data["logo_stage"] = "revision"
-        await query.message.reply_text("Describe the changes you want. For example: simplify the symbol, use more elegant typography, or change the palette to navy and gold.")
+        await query.message.reply_text("Describe the changes you want. For example: simplify the symbol, use more elegant typography, or change the palette to navy and gold.", reply_markup=logo_action_keyboard())
         return STEP_ASSETS
     await query.message.reply_text("Choose one of the logo actions shown.")
     return STEP_ASSETS
@@ -3857,17 +3880,17 @@ async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
         styles = ["minimalist", "luxury", "modern", "abstract", "emblem", "wordmark", "lettermark", "mascot", "geometric", "vintage", "corporate", "creative"]
         rows = [[InlineKeyboardButton(s.title(), callback_data="logo:style:" + s) for s in styles[i:i + 3]] for i in range(0, len(styles), 3)]
         context.user_data["logo_stage"] = "style"
-        await update.effective_message.reply_text("Choose the logo style:", reply_markup=InlineKeyboardMarkup(rows))
+        await update.effective_message.reply_text("Choose the logo style:", reply_markup=logo_action_keyboard(rows))
         return STEP_ASSETS
     if stage == "colours":
         context.user_data.setdefault("logo_brief", {})["colours"] = choice[:180]
         context.user_data["logo_stage"] = "symbol"
-        await update.effective_message.reply_text("Describe the symbol or icon you prefer, or type 'Use your judgement'.")
+        await update.effective_message.reply_text("Describe the symbol or icon you prefer, or type 'Use your judgement'.", reply_markup=logo_action_keyboard())
         return STEP_ASSETS
     if stage == "symbol":
         context.user_data.setdefault("logo_brief", {})["symbol_preferences"] = choice[:300]
         context.user_data["logo_stage"] = "instructions"
-        await update.effective_message.reply_text("Add any extra design instructions about typography, mood, layout or what to avoid. Type 'None' if there are none.")
+        await update.effective_message.reply_text("Add any extra design instructions about typography, mood, layout or what to avoid. Type 'None' if there are none.", reply_markup=logo_action_keyboard())
         return STEP_ASSETS
     if stage == "instructions":
         context.user_data.setdefault("logo_brief", {})["instructions"] = "" if choice.casefold() in {"none", "skip", "no"} else choice[:700]
@@ -3929,7 +3952,7 @@ async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Tagline: \nIndustry: " + str(build_data.get("type", "")) + "\n"
             "Brand description: " + str(build_data.get("desc", "")) + "\n\n"
             "You can edit any of these before sending, or skip the logo at any point.",
-            reply_markup=logo_skip_keyboard(),
+            reply_markup=logo_action_keyboard(),
         )
         return STEP_ASSETS
     if choice == "Skip logo":
