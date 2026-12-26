@@ -3799,7 +3799,10 @@ async def build_logo_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     if len(parts) >= 3 and parts[1] == "style":
         context.user_data.setdefault("logo_brief", {})["style"] = parts[2]
         context.user_data["logo_stage"] = "colours"
-        await query.edit_message_text("Style selected: " + parts[2].title() + ". Enter preferred colours, e.g. navy blue, electric purple and white. You can also type 'Any suitable colours'.")
+        await query.edit_message_text(
+            "Style selected: " + parts[2].title() + ". Enter preferred colours, e.g. navy blue, electric purple and white. You can also type 'Any suitable colours'.",
+            reply_markup=logo_action_keyboard(),
+        )
         return STEP_ASSETS
     if len(parts) == 2 and parts[1] == "send":
         stage = context.user_data.get("logo_stage")
