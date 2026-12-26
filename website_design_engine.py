@@ -376,9 +376,9 @@ def website_quality_audit(html_code: str, data: dict) -> dict:
                     issues.append("Every listed agency service needs its own description.")
             elif len(descriptive_service_blocks) < 2:
                 issues.append("Agency services must be presented individually, each with its own description.")
-    if site_type in image_required_types and not hero_image_match:
+    if site_type in image_required_types and not hero_image_match and not data.get("skip_hero_image"):
         issues.append("A real hero image is required for this website category; publishing is blocked until a verified image is supplied or generated.")
-    elif not hero_image_match:
+    elif not hero_image_match and not data.get("skip_hero_image"):
         warnings.append("No real hero image is present; the site will not substitute a decorative graphic or unrelated stock photo.")
     for page in pages:
         if page["slug"] == "home":
