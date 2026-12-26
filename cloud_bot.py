@@ -460,7 +460,7 @@ THEME_PALETTES = {
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global tg_app_global, telethon_client_one, telegram_service_ready
+    global tg_app_global, telethon_client_one, telegram_service_ready, TELEGRAM_BOT_USERNAME
     telegram_service_ready = False
 
     if TELEGRAM_TOKEN:
@@ -658,6 +658,42 @@ async def lifespan(app: FastAPI):
         await tg_app_global.shutdown()
 
 api_app = FastAPI(title="Cloud Bot & Interactive Web Studio API", lifespan=lifespan)
+
+
+@api_app.get("/miniapp", response_class=HTMLResponse)
+async def serve_telegram_miniapp():
+    """Serve the Shadowsmeinbot launch hub opened from Telegram's Mini App button."""
+    if not get_public_site_base_url():
+        raise HTTPException(status_code=503, detail="Mini App public URL is not configured.")
+    bot_username = re.sub(r"[^A-Za-z0-9_]", "", TELEGRAM_BOT_USERNAME)
+    if not bot_username:
+        raise HTTPException(status_code=503, detail="Telegram bot identity is not ready.")
+    safe_username = html_lib.escape(bot_username, quote=True)
+    page = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#101713"><title>Shadowsmeinbot</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#101713;--line:#2b3b31;--text:#f4f7f4;--muted:#a8b5ac;--accent:#39d69a}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% 0%,#1d4434 0,transparent 42%),var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;padding:calc(24px + env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom))}
+main{max-width:680px;margin:0 auto}.eyebrow{color:var(--accent);font-size:11px;font-weight:800;letter-spacing:2px;text-transform:uppercase}h1{font-size:clamp(30px,7vw,46px);line-height:1.05;letter-spacing:-1.5px;margin:10px 0}.intro{color:var(--muted);margin:0 0 26px}.section{font-size:12px;color:var(--muted);font-weight:800;letter-spacing:1.5px;text-transform:uppercase;margin:24px 0 12px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.tile{min-height:126px;text-align:left;padding:17px;border:1px solid var(--line);border-radius:18px;background:linear-gradient(145deg,#1b2921,#151e19);color:var(--text);text-decoration:none;display:flex;flex-direction:column;justify-content:space-between;gap:10px}.tile:active{transform:scale(.985)}.emoji{font-size:24px}.tile strong{display:block;font-size:15px}.tile small{display:block;color:var(--muted);font-size:12px;margin-top:3px}.wide{grid-column:1/-1;min-height:92px;background:#1b3428;border-color:#32634a}footer{color:var(--muted);font-size:11px;text-align:center;margin-top:28px}
+@media(max-width:360px){.grid{grid-template-columns:1fr}.wide{grid-column:auto}}
+</style></head><body><main>
+<div class="eyebrow">Your AI workspace</div><h1>Shadowsmeinbot</h1><p class="intro">Create, manage and explore from one place. Choose what you want to do next.</p>
+<div class="section">Get started</div><div class="grid">
+<a class="tile wide" href="#" data-action="build"><span class="emoji">🌐</span><span><strong>Build a Website</strong><small>Create a new website or Mini-App with the guided builder.</small></span></a>
+<a class="tile" href="#" data-action="myapps"><span class="emoji">📚</span><span><strong>My Mini-Apps</strong><small>View your saved projects.</small></span></a>
+<a class="tile" href="#" data-action="edit"><span class="emoji">✏️</span><span><strong>Edit a Project</strong><small>Update an existing Mini-App.</small></span></a>
+<a class="tile" href="#" data-action="crypto"><span class="emoji">💹</span><span><strong>Crypto Prices</strong><small>Look up supported coins.</small></span></a>
+<a class="tile" href="#" data-action="social"><span class="emoji">📱</span><span><strong>Social Media Tools</strong><small>Open your social workspace.</small></span></a>
+<a class="tile" href="#" data-action="help"><span class="emoji">❔</span><span><strong>Help & Commands</strong><small>See how to use the bot.</small></span></a>
+</div><footer>Secure access is managed by Shadowsmeinbot.</footer></main>
+<script>
+const tg=window.Telegram?.WebApp;if(tg){tg.ready();tg.expand();}
+const bot="__BOT_USERNAME__";document.querySelectorAll("[data-action]").forEach(el=>el.addEventListener("click",e=>{e.preventDefault();const action=el.dataset.action;const url="https://t.me/"+bot+"?start="+encodeURIComponent(action);if(tg?.openTelegramLink)tg.openTelegramLink(url);else window.location.href=url;}));
+</script></body></html>"""
+    return HTMLResponse(page.replace("__BOT_USERNAME__", safe_username))
+
 
 @api_app.post(TELEGRAM_WEBHOOK_PATH)
 async def telegram_webhook(request: Request):
