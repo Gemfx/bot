@@ -3355,7 +3355,7 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
             except Exception:
                 await asyncio.to_thread(cleanup_site_image, site_id)
                 raise
-        if not build_data.get("images") and not build_data.get("background_image") and not build_data.get("skip_hero_image"):
+        if not build_data.get("images") and not build_data.get("skip_hero_image") and build_data.get("hero_image_mode", "generate") == "generate":
             generated_image = await asyncio.to_thread(
                 generate_hero_image_data_uri,
                 build_data.get("title", "Business website"),
