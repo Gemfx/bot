@@ -2220,7 +2220,9 @@ async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await is_telegram_user_allowed(user_id):
         await update.effective_message.reply_text("This command is available to the bot owner only.")
         return
-    args = context.args or []
+    args = list(context.args or [])
+    if args == ["edit"]:
+        args = []
     projects = [p for p in load_saved_projects() if str(p.get('user_id')) == str(user_id)]
     if not args:
         if not projects:
@@ -3989,6 +3991,8 @@ async def tg_social_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not user:
         return await update.effective_message.reply_text("Unable to identify your Telegram account.")
     args = list(context.args or [])
+    if args == ["social"]:
+        args = []
     if args and args[0].lower() == "idea":
         raw = " ".join(args[1:])
         parts = raw.split("|", 1)
@@ -4086,7 +4090,10 @@ async def crypto_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYP
 async def tg_crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not allow_command_request("telegram", update.effective_user.id if update.effective_user else None, "crypto"):
         return await update.effective_message.reply_text("Please slow down and try again in a minute.")
-    query = " ".join(context.args or []).strip()
+    launch_args = list(context.args or [])
+    if launch_args == ["crypto"]:
+        launch_args = []
+    query = " ".join(launch_args).strip()
     if not query:
         return await update.effective_message.reply_text(
             "💹 Choose a coin below, or search the full catalogue.",
