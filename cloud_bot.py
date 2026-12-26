@@ -17,7 +17,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, Response
 
-from telegram import Update, BotCommand, BotCommandScopeChat, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from telegram import Update, BotCommand, BotCommandScopeChat, MenuButtonWebApp, WebAppInfo, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.ext import (
     ApplicationBuilder,
     ApplicationHandlerStop,
@@ -68,6 +68,7 @@ TELEGRAM_TOKEN = resolve_telegram_bot_token()
 TELEGRAM_UPDATE_MODE = os.getenv("TELEGRAM_UPDATE_MODE", "polling").strip().lower()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
 TELEGRAM_WEBHOOK_PATH = "/telegram/webhook"
+TELEGRAM_BOT_USERNAME = ""
 ALLOWED_USERS = [x.strip() for x in os.getenv("ALLOWED_USERS", "").split(",") if x.strip()]
 
 TELEGRAM_OWNER_IDS = set(ALLOWED_USERS)
@@ -466,7 +467,7 @@ async def lifespan(app: FastAPI):
         tg_app_global = ApplicationBuilder().token(TELEGRAM_TOKEN).request(HTTPXRequest(connect_timeout=30.0, read_timeout=30.0)).build()
 
         build_conv = ConversationHandler(
-            entry_points=[CommandHandler(["build", "BUILD"], build_start)],
+            entry_points=[CommandHandler(["build", "BUILD"], build_start), CallbackQueryHandler(miniapp_build_start, pattern=r"^miniapp:build$")]
             states={
                 STEP_TYPE:  [CallbackQueryHandler(build_step_type, pattern=r"^builder:type:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_type)],
                 STEP_TITLE: [CallbackQueryHandler(build_step_title, pattern=r"^builder:title:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_title)],
@@ -522,6 +523,25 @@ async def lifespan(app: FastAPI):
         # Regular users receive the standard feature menu. Owner-only commands
         # are added only to each configured owner's private command scope.
         await tg_app_global.bot.set_my_commands(tg_menu)
+        try:
+            bot_identity = await tg_app_global.bot.get_me()
+            TELEGRAM_BOT_USERNAME = (bot_identity.username or "").strip()
+        except Exception as exc:
+            print(f"[!] Could not resolve Telegram bot username for Mini App shortcuts: {type(exc).__name__}")
+        miniapp_url = f"{get_public_site_base_url()}/miniapp" if get_public_site_base_url() else ""
+        if miniapp_url:
+            try:
+                await tg_app_global.bot.set_chat_menu_button(
+                    menu_button=MenuButtonWebApp(
+                        text="Open Mini App",
+                        web_app=WebAppInfo(url=miniapp_url),
+                    )
+                )
+                print("[+] Telegram Mini App menu button configured.")
+            except Exception as exc:
+                print(f"[!] Could not configure Telegram Mini App menu button: {type(exc).__name__}: {exc}")
+        else:
+            print("[!] Mini App menu button not configured: RENDER_EXTERNAL_URL is not a valid public HTTPS URL.")
         owner_menu = [*tg_menu, BotCommand("access", "Manage pending access requests")]
         for owner_id in TELEGRAM_OWNER_IDS:
             try:
@@ -3866,8 +3886,41 @@ async def build_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
     return ConversationHandler.END
 
+async def miniapp_build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Start the existing builder conversation from a Mini App launch action."""
+    if update.callback_query:
+        await update.callback_query.answer()
+    return await build_start(update, context)
+
+
 async def tg_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.effective_message.reply_text(
+    message = update.effective_message
+    launch_action = context.args[0].lower() if context.args else ""
+    if launch_action == "build":
+        await message.reply_text(
+            "Ready to create something? Tap below to launch the website builder.",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("🚀 Start building", callback_data="miniapp:build")
+            ]]),
+        )
+        return
+    if launch_action == "myapps":
+        return await tg_myapps(update, context)
+    if launch_action == "edit":
+        return await tg_edit(update, context)
+    if launch_action == "crypto":
+        return await tg_crypto(update, context)
+    if launch_action == "social":
+        return await tg_social_media(update, context)
+    if launch_action == "help":
+        return await tg_help(update, context)
+
+    miniapp_url = f"{get_public_site_base_url()}/miniapp" if get_public_site_base_url() else ""
+    keyboard = []
+    if miniapp_url:
+        keyboard.append([InlineKeyboardButton("🚀 Open Mini App", web_app=WebAppInfo(url=miniapp_url))])
+    keyboard.append([InlineKeyboardButton("🌐 Build a Website", callback_data="miniapp:build")])
+    await message.reply_text(
         "👋 Welcome to Shadowsmeinbot!\\n\\n"
         "Your all-in-one AI assistant is ready to help you create, explore and build.\\n\\n"
         "🤖 AI chat and assistance\\n"
@@ -3876,7 +3929,8 @@ async def tg_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "💹 Cryptocurrency price lookups\\n"
         "📱 Social media tools\\n\\n"
         "Type /help to see the available commands.\\n"
-        "🚀 Welcome aboard!"
+        "🚀 Welcome aboard!",
+        reply_markup=InlineKeyboardMarkup(keyboard),
     )
 
 
