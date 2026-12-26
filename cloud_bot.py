@@ -3695,8 +3695,11 @@ async def build_step_asset_document(update: Update, context: ContextTypes.DEFAUL
 
 
 
-def logo_skip_keyboard(include_retry=False):
-    buttons = [InlineKeyboardButton("⏭️ Skip logo", callback_data="logo:skip")]
+def logo_skip_keyboard(include_retry=False, include_send=False):
+    buttons = []
+    if include_send:
+        buttons.append(InlineKeyboardButton("📨 Send", callback_data="logo:send"))
+    buttons.append(InlineKeyboardButton("⏭️ Skip logo", callback_data="logo:skip"))
     if include_retry:
         buttons.append(InlineKeyboardButton("🔄 Try again", callback_data="logo:retry"))
     return InlineKeyboardMarkup([buttons])
@@ -3795,8 +3798,22 @@ async def build_logo_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         await query.edit_message_text("Style selected: " + parts[2].title() + ". Enter preferred colours, e.g. navy blue, electric purple and white. You can also type 'Any suitable colours'.")
         return STEP_ASSETS
     if len(parts) == 2 and parts[1] == "send":
-        if context.user_data.get("logo_stage") != "confirmation":
-            await query.message.reply_text("This logo confirmation has expired. Please start AI Logo Studio again.")
+        stage = context.user_data.get("logo_stage")
+        if stage == "brief":
+            build_data = context.user_data.setdefault("build_data", {})
+            context.user_data["logo_brief"] = {
+                "brand_name": str(build_data.get("title", "Your brand"))[:120],
+                "tagline": "",
+                "industry": str(build_data.get("type", "Business"))[:120],
+                "description": str(build_data.get("desc", ""))[:900],
+            }
+            context.user_data["logo_stage"] = "style"
+            styles = ["minimalist", "luxury", "modern", "abstract", "emblem", "wordmark", "lettermark", "mascot", "geometric", "vintage", "corporate", "creative"]
+            rows = [[InlineKeyboardButton(s.title(), callback_data="logo:style:" + s) for s in styles[i:i + 3]] for i in range(0, len(styles), 3)]
+            await query.message.reply_text("Choose the logo style:", reply_markup=InlineKeyboardMarkup(rows))
+            return STEP_ASSETS
+        if stage != "confirmation":
+            await query.message.reply_text("This logo step has expired. Please start AI Logo Studio again.")
             return STEP_ASSETS
         context.user_data.pop("logo_stage", None)
         return await _generate_logo_preview(update, context)
@@ -3930,7 +3947,7 @@ async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Tagline: \nIndustry: " + str(build_data.get("type", "")) + "\n"
             "Brand description: " + str(build_data.get("desc", "")) + "\n\n"
             "You can edit any of these before sending, or skip the logo at any point.",
-            reply_markup=logo_skip_keyboard(),
+            reply_markup=logo_skip_keyboard(include_send=True),
         )
         return STEP_ASSETS
     if choice == "Skip logo":
