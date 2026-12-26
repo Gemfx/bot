@@ -86,7 +86,7 @@ class WebsiteDesignEngineTests(unittest.TestCase):
         })
         self.assertNotIn("images.unsplash.com", html)
         self.assertNotIn("<img ", html)
-        self.assertIn('class="hero-art"', html)
+        self.assertNotIn('class="hero-art"', html)
 
     def test_distinct_section_images_are_not_reused(self):
         html = render_designed_website({
@@ -139,6 +139,45 @@ class WebsiteDesignEngineTests(unittest.TestCase):
         self.assertIn('src="data:image/jpeg;base64,R0hJ"', html)
         self.assertIn('class="footer-brand"', html)
 
+    def test_quality_gate_rejects_missing_hero_and_empty_pages(self):
+        data = {
+            "title": "SMM Connect",
+            "desc": "Social media strategy and creative services for brands.",
+            "type": "agency",
+            "pages": [
+                {"name": "Home"},
+                {"name": "Services"},
+                {"name": "About"},
+            ],
+        }
+        report = website_quality_audit(render_designed_website(data), data)
+        self.assertFalse(report["passed"])
+        joined = " ".join(report["issues"]).lower()
+        self.assertIn("hero image is required", joined)
+        self.assertIn("why choose us", joined)
+        self.assertIn("services", joined)
+        self.assertIn("about", joined)
+        self.assertIn("contact", joined)
+
+    def test_quality_gate_rejects_placeholder_copy_and_heading_only_sections(self):
+        data = {
+            "title": "Demo",
+            "desc": "A real business description for a creative studio.",
+            "type": "agency",
+            "images": ["https://cdn.example.com/hero.jpg"],
+            "pages": [
+                {"name": "Home"},
+                {"name": "Services", "content_blocks": [{"heading": "Our services", "body": "", "items": []}]},
+                {"name": "About", "content_blocks": [{"heading": "About us", "body": "", "items": []}]},
+            ],
+            "about_text": "",
+            "contact_details": {"email": "hello@example.com"},
+        }
+        report = website_quality_audit(render_designed_website(data), data)
+        self.assertFalse(report["passed"])
+        self.assertTrue(any("Services" in issue for issue in report["issues"]))
+        self.assertTrue(any("About" in issue for issue in report["issues"]))
+
     def test_quality_audit_discloses_missing_real_integrations(self):
         data = {
             "title": "Demo",
@@ -148,19 +187,25 @@ class WebsiteDesignEngineTests(unittest.TestCase):
             "features": [{"name": "Customer login and checkout", "kind": "integration"}],
         }
         report = website_quality_audit(render_designed_website(data), data)
-        self.assertTrue(any("form-submission endpoint" in warning for warning in report["warnings"]))
+        self.assertTrue(any("form-submission endpoint" in issue for issue in report["issues"]))
         self.assertTrue(any("checkout" in warning.lower() for warning in report["warnings"]))
 
     def test_quality_audit_checks_pages_and_mobile_navigation(self):
         data = {
             "title": "Demo",
             "desc": "Demo description.",
-            "pages": [{"name": "Home"}, {"name": "Services"}],
+            "pages": [
+                {"name": "Home"},
+                {"name": "Services", "content_blocks": [{"heading": "Our services", "body": "A detailed service overview.", "layout": "text"}]},
+                {"name": "About", "content_blocks": [{"heading": "Our approach", "body": "A clear description of the team and approach.", "layout": "text"}]},
+            ],
+            "about_text": "A clear description of the organisation and its approach.",
+            "contact_details": {"email": "hello@example.com"},
         }
         html = render_designed_website(data)
         report = website_quality_audit(html, data)
         self.assertTrue(report["passed"], report["issues"])
-        self.assertTrue(any("image asset" in warning for warning in report["warnings"]))
+        self.assertTrue(any("hero image" in warning for warning in report["warnings"]))
         broken = html.replace('aria-label="Main navigation"', 'aria-label="Navigation"')
         report = website_quality_audit(broken, data)
         self.assertFalse(report["passed"])

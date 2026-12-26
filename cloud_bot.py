@@ -1288,27 +1288,7 @@ def render_interactive_webapp(data: dict) -> str:
         # Never present invented products, services, properties or events as real listings.
         # An empty listing is preferable to fabricated business content.
         items = []
-    # Free category-matched Unsplash photography; CSS gradients remain as a fallback.
-    photo_ids = {
-        "store": ["photo-1523275335684-37898b6baf30", "photo-1542291026-7eec264c27ff", "photo-1529139574466-a303027c1d8b"],
-        "restaurant": ["photo-1517248135467-4c7edcad34c4", "photo-1515003197210-e0cd7184f8b6", "photo-1546549032-9571cd6b27df"],
-        "real_estate": ["photo-1600607687939-ce8a6c25118c", "photo-1600585154340-be6161a56a0c", "photo-1600566753086-00f18fb6b3ea"],
-        "portfolio": ["photo-1498050108023-c5249f4df085", "photo-1522542550221-31fd19575a2d", "photo-1507238691740-187a5b1d37b8"],
-        "education": ["photo-1523050854058-8df90110c9f1", "photo-1503676260728-1c00da094a0b", "photo-1524995997946-a1c2e315a42f"],
-        "crypto": ["photo-1639762681485-074b7f938ba0", "photo-1640340434855-6084b1f4901d", "photo-1611974789855-9c2a0a7236a3"],
-        "saas": ["photo-1551288049-bebda4e38f71", "photo-1460925895917-afdab827c52f", "photo-1553877522-43269d4ea984"],
-        "fitness": ["photo-1534438327276-14e5300c3a48", "photo-1517836357463-d25dfeac3438", "photo-1518611012118-696072aa579a"],
-        "events": ["photo-1492684223066-81342ee5ff30", "photo-1506157786151-b8491531f063", "photo-1511795409834-ef04bbd61622"],
-        "agency": ["photo-1521737711867-e3b97375f902", "photo-1552664730-d307ca884978", "photo-1522071820081-009f0129c71c"],
-        "booking": ["photo-1516321318423-f06f85e504b3", "photo-1521737604893-d14cc237f11d", "photo-1497366754035-f200968a6e72"],
-        "blog": ["photo-1455390582262-044cdead277a", "photo-1499750310107-5fef28a66643", "photo-1456324504439-367cee3b3c32"],
-        "custom": ["photo-1497366811353-6870744d04b2", "photo-1497366216548-37526070297c", "photo-1524758631624-e2822e304c36"],
-    }
-    selected_photos = photo_ids.get(app_type, photo_ids["custom"])
-    default_image_urls = [
-        "https://images.unsplash.com/" + photo_id + "?auto=format&fit=crop&w=1200&q=85"
-        for photo_id in selected_photos
-    ]
+    # Never substitute generic stock photos; only owner-supplied verified HTTPS images are accepted.
     custom_images = data.get("images")
     image_urls = []
     if isinstance(custom_images, list):
@@ -1321,12 +1301,10 @@ def render_interactive_webapp(data: dict) -> str:
                 if (parsed_image.scheme == "https" and parsed_image.hostname
                         and not parsed_image.username and not parsed_image.password
                         and not any(ord(char) < 32 for char in candidate)):
-                    parsed_image.port  # Force validation of malformed ports.
+                    parsed_image.port
                     image_urls.append(candidate)
             except (TypeError, ValueError):
                 continue
-    if not image_urls:
-        image_urls = default_image_urls
     config = json.dumps({"type": app_type, "title": title, "items": items, "images": image_urls, "forms_requested": forms_requested}, ensure_ascii=False).replace("<", "\\u003c").replace("</", "<\\/")
     seo_description = html_lib.escape(desc[:300])
     seo_schema = json.dumps({"@context": "https://schema.org", "@type": "WebSite", "name": title, "description": desc[:300]}, ensure_ascii=False).replace("<", "\\u003c")
@@ -1373,6 +1351,13 @@ def render_interactive_webapp(data: dict) -> str:
         experience_cards_html = "".join(f'<article class="experience-card"><span class="experience-index">0{index + 1}</span><h3>{html_lib.escape(label)}</h3><p>{html_lib.escape(exp_intro)}</p></article>' for index, label in enumerate(exp_labels))
     page_map_html = '<div class="experience-page-map">' + "".join(page_cards[:8]) + '</div>' if page_cards and app_type == "custom" else ""
     experience_html = f'<section class="experience experience-{app_type}" id="experience"><div class="experience-heading"><div><div class="eyebrow">{html_lib.escape(exp_kicker)}</div><h2>{html_lib.escape(exp_heading)}</h2><p class="section-sub">{html_lib.escape(exp_intro)}</p></div><span class="experience-type">{html_lib.escape(app_type.replace("_", " ").upper())}</span></div><div class="experience-grid">{experience_cards_html}</div>{page_map_html}</section>'
+    if image_urls:
+        hero_visual_html = f'<div class="hero-art"><img class="hero-photo" src="{html_lib.escape(image_urls[0], quote=True)}" alt="{safe_title} featured image" fetchpriority="high" referrerpolicy="no-referrer"><div class="hero-art-label">{safe_title}</div></div>'
+    elif background_image:
+        hero_visual_html = f'<div class="hero-art"><div class="hero-art-label">{safe_title}</div></div>'
+    else:
+        hero_visual_html = ""
+    hero_class = "hero has-hero-image" if hero_visual_html else "hero no-hero-image"
 
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1388,7 +1373,7 @@ header{{background:#ffffffed;border-bottom:1px solid var(--line);position:sticky
 .brand{{font-size:20px;font-weight:850;letter-spacing:-.7px;display:inline-flex;align-items:center;gap:10px}}.brand-mark{{display:inline-block;width:9px;height:9px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent-secondary),var(--accent-tertiary));margin-right:0}}.brand-logo{{width:auto;height:42px;max-width:150px;object-fit:contain;display:block}}
 .navlinks{{display:flex;gap:25px;font-size:12px;font-weight:700;color:#59635e}}.navlinks a:hover{{color:var(--accent)}}
 .nav-cta,.primary{{border:0;background:linear-gradient(110deg,var(--accent),var(--accent-secondary),var(--accent-tertiary));color:#fff;padding:12px 18px;border-radius:999px;font-weight:800;font-size:12px;box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 22%,transparent)}}
-.hero{{max-width:1160px;margin:auto;padding:76px 24px 58px;display:grid;grid-template-columns:1.05fr .95fr;gap:42px;align-items:center}}
+.hero{{max-width:1160px;margin:auto;padding:76px 24px 58px;display:grid;grid-template-columns:1.05fr .95fr;gap:42px;align-items:center}}.hero.no-hero-image{{grid-template-columns:1fr;max-width:920px}}
 .eyebrow{{color:var(--accent);font-size:11px;letter-spacing:2px;font-weight:900;text-transform:uppercase}}
 h1{{font-size:clamp(42px,6.4vw,76px);line-height:1.02;letter-spacing:-3px;margin:17px 0 20px;max-width:700px}}
 .hero-copy{{color:var(--muted);font-size:16px;line-height:1.85;max-width:510px}}
@@ -1413,7 +1398,7 @@ h2{{font-size:clamp(28px,4vw,40px);letter-spacing:-1.5px;margin:0}}.section-sub{
 .experience{{max-width:1160px;margin:0 auto;padding:54px 24px 76px}}.experience-heading{{display:flex;align-items:end;justify-content:space-between;gap:20px;margin-bottom:25px}}.experience-type{{font-size:10px;letter-spacing:1.5px;font-weight:850;color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 28%,white);padding:9px 12px;border-radius:999px}}.experience-grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}}.experience-card{{min-height:170px;padding:23px;border:1px solid var(--line);border-radius:18px;background:var(--surface);display:flex;flex-direction:column;gap:12px}}.experience-card h3{{font-size:19px;letter-spacing:-.5px;margin:0}}.experience-card p{{font-size:13px;line-height:1.7;color:var(--muted);margin:0}}.experience-index{{font-size:10px;letter-spacing:1.5px;font-weight:900;color:var(--accent)}}.experience-page-map{{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:14px}}.experience-page-map .experience-card{{min-height:130px}}.experience-store .experience-card{{border-radius:6px 22px 6px 22px}}.experience-portfolio .experience-card{{border-radius:4px;min-height:210px;justify-content:end}}.experience-restaurant .experience-card{{border-radius:4px 4px 22px 4px}}.experience-real_estate .experience-card{{box-shadow:0 12px 35px #17201d0a}}.experience-education .experience-card{{border-top:4px solid var(--accent-secondary)}}.experience-events .experience-card{{border-left:4px solid var(--accent)}}.experience-saas .experience-card{{background:linear-gradient(145deg,var(--surface),color-mix(in srgb,var(--accent) 5%,white))}}.experience-blog .experience-card:nth-child(2n){{transform:translateY(12px)}}.experience-custom .experience-card{{border-style:dashed}}.grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}}
 .card{{background:var(--surface);border:1px solid var(--line);border-radius:20px;overflow:hidden;box-shadow:0 8px 26px #17201d08;display:flex;flex-direction:column;transition:transform .2s,box-shadow .2s}}
 .card:hover{{transform:translateY(-4px);box-shadow:0 18px 40px #17201d12}}
-.card-art{{height:155px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 20%,white),#e9eee9);display:flex;align-items:center;justify-content:center;color:var(--accent);font-size:40px;font-weight:900}}
+.card-art{{height:155px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 20%,white),#e9eee9);display:flex;align-items:center;justify-content:center;color:var(--accent);font-size:40px;font-weight:900}}.card-art[hidden]{{display:none!important}}
 .card-body{{padding:19px;display:flex;flex-direction:column;flex:1}}.card h3{{font-size:17px;letter-spacing:-.4px;margin:0 0 8px}}.card p{{font-size:12px;color:var(--muted);line-height:1.65;margin:0 0 18px;flex:1}}
 .card-foot{{display:flex;align-items:center;justify-content:space-between;gap:12px}}.price{{font-size:12px;font-weight:850}}.item-btn{{border:0;background:#17201d;color:#fff;padding:10px 14px;border-radius:999px;font-size:11px;font-weight:850}}
 .about{{max-width:1160px;margin:0 auto 70px;padding:0 24px}}.about-inner{{background-color:#17201d;background-image:linear-gradient(115deg,#17201deF,#17201db8),var(--site-background-image);background-size:cover;background-position:center;color:#fff;border-radius:24px;padding:32px;display:grid;grid-template-columns:1fr auto;gap:25px;align-items:center}}
@@ -1613,7 +1598,7 @@ body[data-design-style="elegant"] h1,body[data-design-style="elegant"] h2{{font-
 <a class="skip-link" href="#home">Skip to main content</a>
 <div class="announcement">A considered experience, made around you</div>
 <header><nav class="nav" id="siteNav" aria-label="Main navigation"><a class="brand" href="#home">{logo_html}<span>{safe_title}</span></a><div class="navlinks" id="siteNavLinks"><a href="#home">Home</a><a href="#offerings">{safe_section}</a><a href="#about">About</a><a href="#contact">Contact</a></div><div class="nav-tools"><button class="mobile-menu-toggle" id="mobileMenuToggle" type="button" aria-expanded="false" aria-controls="siteNavLinks" aria-label="Open navigation menu">☰ Menu</button><button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch colour theme">☾ Dark</button><button class="nav-cta" id="navAction">{'View bag' if app_type == 'store' else 'Get started'}</button></div></nav></header>
-<main id="home"><section class="hero"><div><div class="eyebrow">{safe_eyebrow}</div><h1>{safe_headline}</h1><p class="hero-copy">{safe_desc}</p><div class="hero-actions"><a class="primary" href="#offerings">{safe_primary_cta}</a><a class="secondary" href="#about">{safe_secondary_cta}</a></div></div><div class="hero-art"><img class="hero-photo" src="{html_lib.escape(image_urls[0], quote=True) if image_urls else 'https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&amp;fit=crop&amp;w=1400&amp;q=85'}" alt="{safe_title} featured image" fetchpriority="high" referrerpolicy="no-referrer"><div class="hero-art-label">{safe_title}<br><span style="font-size:12px;font-weight:600;letter-spacing:1px">THOUGHTFULLY MADE · READY FOR YOU</span></div></div></section>
+<main id="home"><section class="{hero_class}"><div><div class="eyebrow">{safe_eyebrow}</div><h1>{safe_headline}</h1><p class="hero-copy">{safe_desc}</p><div class="hero-actions"><a class="primary" href="#offerings">{safe_primary_cta}</a><a class="secondary" href="#about">{safe_secondary_cta}</a></div></div>{hero_visual_html}</section>
 <section class="trust"><div>✦ Thoughtfully curated<span>Clear information and an easy experience.</span></div><div>◎ Made for people<span>Designed to work beautifully on mobile.</span></div><div>↗ Easy next steps<span>Send enquiries and requests directly.</span></div></section>
 {experience_html}
  <section class="section" id="offerings"><div class="section-head"><div><div class="eyebrow">DISCOVER</div><h2>{safe_section}</h2><p class="section-sub">{safe_subtitle}</p></div></div><div class="listing-tools"><div class="listing-controls"><input class="listing-search" id="itemSearch" type="search" placeholder="Search {safe_section.lower()}..." aria-label="Search listings" autocomplete="off"><select class="listing-sort" id="itemCategory" aria-label="Filter by category"><option value="all">All categories</option></select><select class="listing-sort" id="itemSort" aria-label="Sort listings"><option value="featured">Featured order</option><option value="az">Name: A to Z</option><option value="za">Name: Z to A</option><option value="price_low">Price: Low to high</option><option value="price_high">Price: High to low</option></select><button class="listing-sort" id="clearListingFilters" type="button">Clear filters</button></div><span class="listing-count" id="listingCount" aria-live="polite"></span></div><div class="grid" id="items"></div><div class="empty-results" id="emptyResults" role="status">No matching results. Try a different search.</div></section>
@@ -1682,7 +1667,7 @@ $('detailModal').querySelector('.detail-card').addEventListener('keydown',e=>{{i
 $('modal').querySelector('.modal-card').addEventListener('keydown',e=>{{if(e.key!=='Tab')return;const nodes=[...$('modal').querySelectorAll('button,input,textarea,select,[href],[tabindex]:not([tabindex="-1"])')].filter(node=>!node.disabled);if(!nodes.length)return;const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&document.activeElement===first){{e.preventDefault();last.focus();}}else if(!e.shiftKey&&document.activeElement===last){{e.preventDefault();first.focus();}}}});
 $('requestForm').addEventListener('submit',async e=>{{e.preventDefault();if(requestInFlight)return;const form=e.target,feedback=$('requestFeedback'),name=form.elements.name.value.trim(),contact=form.elements.contact.value.trim();feedback.textContent='';feedback.dataset.state='';if(name.length<2){{feedback.textContent='Please enter your name (at least 2 characters).';feedback.dataset.state='error';form.elements.name.focus();return;}}if(!isValidContact(contact)){{feedback.textContent='Please enter a valid phone number or email address.';feedback.dataset.state='error';form.elements.contact.focus();return;}}const f=new FormData(form);const sent=await sendRequest({{type:APP.type==='booking'?'booking_request':APP.type==='store'?'store_enquiry':APP.type==='restaurant'?'food_order_enquiry':'contact_request',title:APP.title,item:form.dataset.item||'',customer:{{name,contact,when:String(f.get('when')||'').trim(),message:String(f.get('message')||'').trim()}}}},e.submitter);if(sent){{feedback.textContent='Your request was sent successfully. We will be in touch.';feedback.dataset.state='success';form.reset();closeModal();}}else{{feedback.textContent='We could not send your request. Please check your connection and try again.';feedback.dataset.state='error';}}}});
 
-function renderItems(){{ $('items').innerHTML=''; const photos=Array.isArray(APP.images)?APP.images:[]; const hero=$('home').querySelector('.hero-photo'); if(hero&&photos[0]){{hero.src=photos[0];hero.onerror=()=>hero.remove();}} APP.items.forEach((item,index)=>{{const card=document.createElement('article');card.className='card';card.dataset.category=item.category||'Other';card.dataset.price=item.price||'';card.style.setProperty('--card-index',index%12);const art=document.createElement('div');art.className='card-art';const photo=photos[index%Math.max(1,photos.length)];if(photo){{const img=document.createElement('img');img.className='card-photo';img.src=photo;img.alt=item.name;img.loading='lazy';img.decoding='async';img.referrerPolicy='no-referrer';img.onerror=()=>{{img.remove();art.classList.remove('has-photo');}};art.classList.add('has-photo');art.append(img);}}else{{art.textContent=['✦','◇','✧','◎','✺','◈'][index%6];}}const body=document.createElement('div');body.className='card-body';const h=document.createElement('h3');h.textContent=item.name;const p=document.createElement('p');p.textContent=item.symbol ? item.symbol+' · '+(item.id||'Digital asset') : 'Discover more about '+item.name+'. Contact us for details and availability.';const foot=document.createElement('div');foot.className='card-foot';const price=document.createElement('span');price.className='price';price.textContent=item.price;const btn=document.createElement('button');btn.className='item-btn';btn.textContent=APP.type==='store'?'Add to bag':APP.type==='crypto'?'View asset':APP.type==='blog'?'Read more':APP.type==='portfolio'?'Enquire':' '+({{booking:'Book now',restaurant:'Order enquiry',real_estate:'Request viewing',education:'Enquire now',events:'Reserve interest',fitness:'Choose plan',saas:'Get access',agency:'Request service'}}[APP.type]||'Get details');btn.onclick=()=>{{if(APP.type==='store'){{const existing=cart.find(x=>x.name===item.name&&x.price===item.price);if(existing)existing.quantity=Math.min(99,(existing.quantity||1)+1);else cart.push({{...item,quantity:1}});renderCart();openCart();}}else if(APP.type==='crypto'){{const url='https://www.coingecko.com/en/coins/'+encodeURIComponent(item.id||item.name.toLowerCase());if(tg)tg.openLink(url);else window.open(url,'_blank','noopener');}}else{{openDetails(item);}}}};foot.append(price,btn);body.append(h,p,foot);card.append(art,body);$('items').append(card);}});}}
+function renderItems(){{ $('items').innerHTML=''; const photos=Array.isArray(APP.images)?APP.images:[]; const hero=$('home').querySelector('.hero-photo'); if(hero&&photos[0]){{hero.src=photos[0];hero.onerror=()=>hero.remove();}} APP.items.forEach((item,index)=>{{const card=document.createElement('article');card.className='card';card.dataset.category=item.category||'Other';card.dataset.price=item.price||'';card.style.setProperty('--card-index',index%12);const art=document.createElement('div');art.className='card-art';const photo=photos[index%Math.max(1,photos.length)];if(photo){{const img=document.createElement('img');img.className='card-photo';img.src=photo;img.alt=item.name;img.loading='lazy';img.decoding='async';img.referrerPolicy='no-referrer';img.onerror=()=>{{img.remove();art.classList.remove('has-photo');}};art.classList.add('has-photo');art.append(img);}}else{{art.hidden=true;}}const body=document.createElement('div');body.className='card-body';const h=document.createElement('h3');h.textContent=item.name;const p=document.createElement('p');p.textContent=item.symbol ? item.symbol+' · '+(item.id||'Digital asset') : 'Discover more about '+item.name+'. Contact us for details and availability.';const foot=document.createElement('div');foot.className='card-foot';const price=document.createElement('span');price.className='price';price.textContent=item.price;const btn=document.createElement('button');btn.className='item-btn';btn.textContent=APP.type==='store'?'Add to bag':APP.type==='crypto'?'View asset':APP.type==='blog'?'Read more':APP.type==='portfolio'?'Enquire':' '+({{booking:'Book now',restaurant:'Order enquiry',real_estate:'Request viewing',education:'Enquire now',events:'Reserve interest',fitness:'Choose plan',saas:'Get access',agency:'Request service'}}[APP.type]||'Get details');btn.onclick=()=>{{if(APP.type==='store'){{const existing=cart.find(x=>x.name===item.name&&x.price===item.price);if(existing)existing.quantity=Math.min(99,(existing.quantity||1)+1);else cart.push({{...item,quantity:1}});renderCart();openCart();}}else if(APP.type==='crypto'){{const url='https://www.coingecko.com/en/coins/'+encodeURIComponent(item.id||item.name.toLowerCase());if(tg)tg.openLink(url);else window.open(url,'_blank','noopener');}}else{{openDetails(item);}}}};foot.append(price,btn);body.append(h,p,foot);card.append(art,body);$('items').append(card);}});}}
 function renderCart(){{ $('cartItems').innerHTML='';let total=0;cart.forEach((item,i)=>{{const row=document.createElement('div');row.className='cart-line';const details=document.createElement('div');const name=document.createElement('strong');name.textContent=item.name+' · '+item.price;const qty=document.createElement('div');qty.className='qty';const minus=document.createElement('button');minus.type='button';minus.textContent='−';minus.setAttribute('aria-label','Decrease '+item.name+' quantity');minus.onclick=()=>{{item.quantity=Math.max(1,(item.quantity||1)-1);renderCart();}};const count=document.createElement('span');count.textContent=String(item.quantity||1);const plus=document.createElement('button');plus.type='button';plus.textContent='+';plus.setAttribute('aria-label','Increase '+item.name+' quantity');plus.onclick=()=>{{item.quantity=Math.min(99,(item.quantity||1)+1);renderCart();}};const remove=document.createElement('button');remove.type='button';remove.textContent='Remove';remove.className='secondary';remove.onclick=()=>{{cart.splice(i,1);renderCart();}};qty.append(minus,count,plus,remove);details.append(name,qty);row.append(details);$('cartItems').append(row);total+=item.quantity||1;}});$('cartCount').textContent=String(total);$('checkout').disabled=cart.length===0;$('checkout').style.opacity=cart.length===0?'.55':'1';persistCart();}}
 function openCart(){{lastFocusedElement=document.activeElement;$('drawer').classList.add('open');$('drawer').setAttribute('aria-hidden','false');$('overlay').classList.add('open');$('overlay').setAttribute('aria-hidden','false');syncPageLock();$('closeCart').focus();}}function closeCart(){{if(!$('drawer').classList.contains('open'))return;$('drawer').classList.remove('open');$('drawer').setAttribute('aria-hidden','true');$('overlay').classList.remove('open');$('overlay').setAttribute('aria-hidden','true');syncPageLock();if(lastFocusedElement&&lastFocusedElement.focus)lastFocusedElement.focus();}}
 $('overlay').onclick=closeCart;$('closeCart').onclick=closeCart;
@@ -3317,13 +3302,32 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     parsed_asset_base = urlparse(asset_base_url)
                     if parsed_asset_base.scheme != "https" or not parsed_asset_base.hostname:
                         raise RuntimeError("A public HTTPS service URL is unavailable for generated images.")
-                    build_data["images"] = [f"{asset_base_url}/assets/{site_id}.jpg"]
+                    public_image_url = f"{asset_base_url}/assets/{site_id}.jpg"
+                    public_response = await asyncio.to_thread(requests.get, public_image_url, timeout=20)
+                    public_response.raise_for_status()
+                    if not public_response.headers.get("Content-Type", "").lower().startswith("image/jpeg"):
+                        raise RuntimeError("The public hero image endpoint did not return image/jpeg.")
+                    if public_response.content != image_bytes:
+                        raise RuntimeError("The public hero image URL returned different or incomplete image bytes.")
+                    build_data["images"] = [public_image_url]
                 except Exception as image_error:
                     await asyncio.to_thread(cleanup_site_image, site_id)
                     image_warnings.append("The AI hero image could not be published; no unrelated stock image was substituted.")
-                    print(f"[!] Generated website image could not be published: {type(image_error).__name__}")
+                    print(f"[!] Generated website image could not be published: {type(image_error).__name__}: {str(image_error)[:500]}")
             else:
-                image_warnings.append("No AI hero image was generated. Add a suitable brand image or set GEMINI_API_KEY in Render to enable Gemini image generation.")
+                raise RuntimeError("A required hero image was not generated. Check GEMINI_API_KEY, Gemini image quota/model access, and Supabase/Render asset configuration.")
+        # Verify every remote image URL before it is embedded in the published HTML.
+        for image_url in (build_data.get("images") if isinstance(build_data.get("images"), list) else [])[:8]:
+            parsed_image_url = urlparse(str(image_url))
+            if parsed_image_url.scheme != "https" or not parsed_image_url.hostname:
+                raise RuntimeError("A supplied website image does not use a valid public HTTPS URL.")
+            image_response = await asyncio.to_thread(requests.get, image_url, timeout=20)
+            image_response.raise_for_status()
+            if not image_response.headers.get("Content-Type", "").lower().startswith("image/"):
+                raise RuntimeError("A supplied website image URL did not return an image content type.")
+            if not image_response.content:
+                raise RuntimeError("A supplied website image URL returned an empty file.")
+
         # Generate up to three distinct section visuals only where the AI blueprint asks for them.
         if build_data.get("images") and os.getenv("GEMINI_API_KEY", "").strip():
             image_requests = []
@@ -3364,7 +3368,14 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     parsed_asset_base = urlparse(asset_base_url)
                     if parsed_asset_base.scheme != "https" or not parsed_asset_base.hostname:
                         raise RuntimeError("A public HTTPS service URL is unavailable for section images.")
-                    existing_images.append(f"{asset_base_url}/assets/{site_id}/{asset_name}.jpg")
+                    section_public_url = f"{asset_base_url}/assets/{site_id}/{asset_name}.jpg"
+                    section_public_response = await asyncio.to_thread(requests.get, section_public_url, timeout=20)
+                    section_public_response.raise_for_status()
+                    if not section_public_response.headers.get("Content-Type", "").lower().startswith("image/jpeg"):
+                        raise RuntimeError("The public section image endpoint did not return image/jpeg.")
+                    if section_public_response.content != section_bytes:
+                        raise RuntimeError("The public section image URL returned different or incomplete image bytes.")
+                    existing_images.append(section_public_url)
                 except Exception as section_error:
                     image_warnings.append("One requested section image could not be published; no unrelated image was substituted.")
                     print(f"[!] Section image {image_index} failed: {type(section_error).__name__}")
@@ -3411,7 +3422,7 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if image_warnings:
             await update.message.reply_text("⚠️ Website quality notes:\n" + "\n".join("• " + note for note in image_warnings[:6]))
     except Exception as exc:
-        print(f"[!] Mini-App build failed: {type(exc).__name__}")
+        print(f"[!] Mini-App build failed: {type(exc).__name__}: {str(exc)[:900]}")
         if site_id and not project_saved:
             try:
                 await asyncio.to_thread(cleanup_failed_site_build, site_id)
@@ -3422,9 +3433,16 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     project for project in USER_WEB_PROJECTS[user_id]
                     if project.get("site_id") != site_id
                 ]
-        await update.message.reply_text(
-            "❌ We couldn’t complete your Mini-App build. Please try again. If the problem continues, contact the administrator."
-        )
+        error_text = str(exc).lower()
+        if "gemini_api_key" in error_text:
+            failure_message = "❌ AI image generation is not configured. Add a valid GEMINI_API_KEY in Render Environment, confirm image-model access/quota, then redeploy."
+        elif "quota" in error_text or "rate limit" in error_text:
+            failure_message = "❌ Gemini image quota/rate limit was reached. Check Google AI Studio usage or billing before retrying."
+        elif "hero image" in error_text or "image url" in error_text or "image endpoint" in error_text:
+            failure_message = "❌ The required website imagery could not be generated or verified. Check the Render logs and image-storage configuration before retrying."
+        else:
+            failure_message = "❌ We couldn’t complete your Mini-App build. Please try again. If the problem continues, contact the administrator."
+        await update.message.reply_text(failure_message)
     return ConversationHandler.END
 
 async def build_step_style(update: Update, context: ContextTypes.DEFAULT_TYPE):

@@ -230,6 +230,17 @@ class MiniAppSafetyTests(unittest.TestCase):
         self.assertNotIn('url("https://attacker.example/image.jpg")', html)
         self.assertIn('<span class="brand-mark"', html)
 
+    def test_legacy_renderer_never_falls_back_to_stock_or_decorative_hero_images(self):
+        html = cloud_bot.render_interactive_webapp({
+            "type": "agency",
+            "title": "SMM Connect",
+            "desc": "Social media strategy and creative production.",
+        })
+        self.assertNotIn("images.unsplash.com", html)
+        self.assertNotIn('class="hero-art"', html)
+        self.assertIn('class="hero no-hero-image"', html)
+        self.assertIn("art.hidden=true", html)
+
     def test_empty_store_does_not_show_invented_products(self):
         html = cloud_bot.render_interactive_webapp({"type": "store", "items": []})
         self.assertNotIn("Featured collection", html)
@@ -373,7 +384,9 @@ class MiniAppSafetyTests(unittest.TestCase):
         self.assertIn('aria-label="Main navigation"', html)
         self.assertIn('.skip-link:focus', html)
         self.assertIn(':focus-visible', html)
-        self.assertIn('alt="Demo Studio featured image"', html)
+        self.assertNotIn('alt="Demo Studio featured image"', html)
+        self.assertNotIn("images.unsplash.com", html)
+        self.assertIn('class="hero no-hero-image"', html)
 
     def test_mobile_navigation_starts_hidden_until_menu_is_opened(self):
         html = cloud_bot.render_interactive_webapp({"type": "agency"})
@@ -1062,7 +1075,7 @@ class PublicEndpointExposureTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(cloud_bot.telegram_session_credentials_configured())
 
 class BuildErrorPrivacyTests(unittest.IsolatedAsyncioTestCase):
-    async def test_build_failure_does_not_expose_internal_exception_to_user(self):
+    async def test_missing_image_configuration_is_reported_without_exposing_secrets(self):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock
 
@@ -1073,12 +1086,17 @@ class BuildErrorPrivacyTests(unittest.IsolatedAsyncioTestCase):
         )
         context = SimpleNamespace(user_data={"build_data": {"type": "store", "title": "Test Store"}})
 
-        with patch.object(cloud_bot, "render_interactive_webapp", side_effect=RuntimeError("private storage endpoint details")):
+        with patch.object(
+            cloud_bot,
+            "generate_hero_image_data_uri",
+            side_effect=RuntimeError("Hero image generation is not configured. Add GEMINI_API_KEY to Render."),
+        ):
             await cloud_bot.publish_built_site(update, context)
 
         replies = [call.args[0] for call in message.reply_text.await_args_list]
         self.assertEqual(len(replies), 2)
-        self.assertIn("couldn’t complete your Mini-App build", replies[-1])
+        self.assertIn("AI image generation is not configured", replies[-1])
+        self.assertNotIn("test-secret", replies[-1])
         self.assertNotIn("private storage endpoint details", replies[-1])
 
 

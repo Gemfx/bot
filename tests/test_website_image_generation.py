@@ -32,11 +32,18 @@ class WebsiteImageGenerationTests(unittest.TestCase):
                 interactions=types.SimpleNamespace(
                     create=lambda **call_kwargs: (calls.append(call_kwargs), response)[1]
                 )
-            )
+            ),
+            types=types.SimpleNamespace(
+                HttpOptions=lambda **kwargs: kwargs,
+                HttpRetryOptions=lambda **kwargs: kwargs,
+            ),
         )
         fake_google = types.ModuleType("google")
-        fake_google.genai = fake_genai
-        return patch.dict(sys.modules, {"google": fake_google}), calls
+        fake_genai_module = types.ModuleType("google.genai")
+        fake_genai_module.Client = fake_genai.Client
+        fake_genai_module.types = fake_genai.types
+        fake_google.genai = fake_genai_module
+        return patch.dict(sys.modules, {"google": fake_google, "google.genai": fake_genai_module}), calls
 
     def test_logo_generation_requires_api_key(self):
         with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False):
@@ -139,6 +146,11 @@ class WebsiteImageGenerationTests(unittest.TestCase):
         with fake_modules, patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}):
             result = generate_logo_data_uri("Demo", "Description", "agency", "luxury")
         self.assertTrue(result.startswith("data:image/png;base64,"))
+
+    def test_hero_image_generation_requires_credentials(self):
+        with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False):
+            with self.assertRaisesRegex(RuntimeError, "GEMINI_API_KEY"):
+                generate_hero_image_data_uri("Demo", "Description", "agency", "modern")
 
     def test_hero_image_generation_remains_supported(self):
         encoded = base64.b64encode(make_png(False)).decode("ascii")
