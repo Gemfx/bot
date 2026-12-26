@@ -3335,7 +3335,27 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
             return ConversationHandler.END
         # Never overwrite owner-supplied images or backgrounds with an automatically generated hero.
         image_warnings = []
-        if not build_data.get("images") and not build_data.get("background_image"):
+        if build_data.get("hero_image_upload") and not build_data.get("images"):
+            try:
+                image_bytes = base64.b64decode(build_data["hero_image_upload"].split(",", 1)[1], validate=True)
+                await asyncio.to_thread(supabase_storage_request, "POST", f"sites/{site_id}.jpg", data=image_bytes, headers={"Content-Type": "image/jpeg", "x-upsert": "true"})
+                saved_image = await asyncio.to_thread(supabase_storage_request, "GET", f"sites/{site_id}.jpg")
+                if saved_image.content != image_bytes:
+                    raise RuntimeError("Uploaded hero image could not be verified in cloud storage.")
+                asset_base_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+                parsed_asset_base = urlparse(asset_base_url)
+                if parsed_asset_base.scheme != "https" or not parsed_asset_base.hostname:
+                    raise RuntimeError("A public HTTPS service URL is unavailable for uploaded hero images.")
+                public_image_url = f"{asset_base_url}/assets/{site_id}.jpg"
+                public_response = await asyncio.to_thread(requests.get, public_image_url, timeout=20)
+                public_response.raise_for_status()
+                if not public_response.headers.get("Content-Type", "").lower().startswith("image/jpeg") or public_response.content != image_bytes:
+                    raise RuntimeError("Uploaded hero image public URL verification failed.")
+                build_data["images"] = [public_image_url]
+            except Exception:
+                await asyncio.to_thread(cleanup_site_image, site_id)
+                raise
+        if not build_data.get("images") and not build_data.get("background_image") and not build_data.get("skip_hero_image"):
             generated_image = await asyncio.to_thread(
                 generate_hero_image_data_uri,
                 build_data.get("title", "Business website"),
@@ -3576,19 +3596,26 @@ async def build_step_guided_details(update: Update, context: ContextTypes.DEFAUL
         build_data["contact_details"] = contact
     context.user_data["awaiting_asset_kind"] = "logo"
     await update.effective_message.reply_text(
-        "🖼️ **Brand assets — optional**\\n\\nUpload your logo first, or choose Generate AI logo / Skip logo. Then you can upload a background image for the whole website, including About and Contact.",
-        reply_markup=ReplyKeyboardMarkup([["✨ Generate AI logo", "Skip logo"]], resize_keyboard=True, one_time_keyboard=True),
+        "🖼️ **Brand assets — optional**\\n\\nUpload a logo, generate one with AI, or skip it. You can then choose how to handle the website hero image.",
+        reply_markup=ReplyKeyboardMarkup([["📤 Upload logo"], ["✨ Generate AI logo", "Skip logo"]], resize_keyboard=True, one_time_keyboard=True),
         parse_mode="Markdown",
     )
     return STEP_ASSETS
 
 
 async def _finish_builder_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    data = context.user_data.setdefault("build_data", {})
+    data.setdefault("hero_image_mode", "generate")
     await update.effective_message.reply_text(
-        "Upload a background image for the website (including About and Contact). Tap Upload background, then attach a JPG, PNG or WEBP image. Or choose Skip background / Build website.",
-        reply_markup=ReplyKeyboardMarkup([["📤 Upload background"], ["Skip background", "🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True),
+        "🖼️ **Website hero image**\\n\\nBy default, Gemini will generate a relevant hero image. You can upload your own image or skip the hero image. You may also add a full-site background image.",
+        reply_markup=ReplyKeyboardMarkup([
+            ["✨ Generate hero image", "📤 Upload hero image"],
+            ["Skip hero image", "📤 Upload background"],
+            ["Skip background", "🚀 Build website"],
+        ], resize_keyboard=True, one_time_keyboard=True),
+        parse_mode="Markdown",
     )
-    context.user_data["awaiting_asset_kind"] = "background"
+    context.user_data["awaiting_asset_kind"] = "hero"
     return STEP_ASSETS
 
 
@@ -3622,7 +3649,17 @@ async def _save_builder_image(update: Update, context: ContextTypes.DEFAULT_TYPE
         encoded = base64.b64encode(output.getvalue()).decode("ascii")
         if len(encoded) > 650000:
             raise ValueError("Image remains too large after compression")
-        context.user_data.setdefault("build_data", {})["logo_image" if kind == "logo" else "background_image"] = f"data:{mime};base64,{encoded}"
+        data = context.user_data.setdefault("build_data", {})
+        if kind == "logo":
+            data["logo_image"] = f"data:{mime};base64,{encoded}"
+            data["generate_logo"] = False
+            data["logo_source"] = "uploaded"
+        elif kind == "hero":
+            data["hero_image_upload"] = f"data:{mime};base64,{encoded}"
+            data["hero_image_mode"] = "uploaded"
+            data["skip_hero_image"] = False
+        else:
+            data["background_image"] = f"data:{mime};base64,{encoded}"
     except Exception as exc:
         print(f"[!] Website {kind} upload rejected: {type(exc).__name__}")
         await update.effective_message.reply_text("I couldn't use that image. Please try a JPG, PNG or WEBP image.")
@@ -3631,6 +3668,13 @@ async def _save_builder_image(update: Update, context: ContextTypes.DEFAULT_TYPE
     if kind == "logo":
         await update.effective_message.reply_text("✅ Logo uploaded.")
         return await _finish_builder_assets(update, context)
+    if kind == "hero":
+        await update.effective_message.reply_text(
+            "✅ Hero image uploaded. It will be used as the website's main hero visual.",
+            reply_markup=ReplyKeyboardMarkup([["📤 Upload background"], ["Skip background", "🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True),
+        )
+        context.user_data["awaiting_asset_kind"] = "background"
+        return STEP_ASSETS
     await update.effective_message.reply_text(
         "✅ Website background uploaded. It will be applied across the site, including About and Contact.",
         reply_markup=ReplyKeyboardMarkup([["🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True),
@@ -3896,6 +3940,36 @@ async def build_step_assets(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if choice == "Skip logo":
         context.user_data.pop("logo_stage", None)
         return await _finish_builder_assets(update, context)
+    if choice == "📤 Upload logo":
+        context.user_data["awaiting_asset_kind"] = "logo"
+        await update.effective_message.reply_text("📤 Send your logo now as a photo or image file (PNG, JPG or WEBP). Maximum size: 8 MB.")
+        return STEP_ASSETS
+    if choice == "✨ Generate hero image":
+        data = context.user_data.setdefault("build_data", {})
+        data["hero_image_mode"] = "generate"
+        data["skip_hero_image"] = False
+        data.pop("hero_image_upload", None)
+        context.user_data["awaiting_asset_kind"] = "background"
+        await update.effective_message.reply_text(
+            "Gemini will generate a relevant hero image during the website build. You can still upload a full-site background or build now.",
+            reply_markup=ReplyKeyboardMarkup([["📤 Upload background"], ["Skip background", "🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True),
+        )
+        return STEP_ASSETS
+    if choice == "📤 Upload hero image":
+        context.user_data["awaiting_asset_kind"] = "hero"
+        await update.effective_message.reply_text("📤 Send your hero image now as a photo or image file (JPG, PNG or WEBP). Maximum size: 8 MB.")
+        return STEP_ASSETS
+    if choice == "Skip hero image":
+        data = context.user_data.setdefault("build_data", {})
+        data["skip_hero_image"] = True
+        data["hero_image_mode"] = "skip"
+        data.pop("hero_image_upload", None)
+        context.user_data["awaiting_asset_kind"] = "background"
+        await update.effective_message.reply_text(
+            "⏭️ Hero image skipped. The website will use its design and content without a hero photograph.",
+            reply_markup=ReplyKeyboardMarkup([["📤 Upload background"], ["Skip background", "🚀 Build website"]], resize_keyboard=True, one_time_keyboard=True),
+        )
+        return STEP_ASSETS
     if choice == "📤 Upload background":
         context.user_data["awaiting_asset_kind"] = "background"
         await update.effective_message.reply_text(
