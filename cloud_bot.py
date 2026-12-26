@@ -467,7 +467,7 @@ async def lifespan(app: FastAPI):
         tg_app_global = ApplicationBuilder().token(TELEGRAM_TOKEN).request(HTTPXRequest(connect_timeout=30.0, read_timeout=30.0)).build()
 
         build_conv = ConversationHandler(
-            entry_points=[CommandHandler(["build", "BUILD"], build_start), CallbackQueryHandler(miniapp_build_start, pattern=r"^miniapp:build$")]
+            entry_points=[CommandHandler(["build", "BUILD"], build_start), CallbackQueryHandler(miniapp_build_start, pattern=r"^miniapp:build$")],
             states={
                 STEP_TYPE:  [CallbackQueryHandler(build_step_type, pattern=r"^builder:type:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_type)],
                 STEP_TITLE: [CallbackQueryHandler(build_step_title, pattern=r"^builder:title:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_title)],
