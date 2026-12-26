@@ -3335,7 +3335,7 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
             return ConversationHandler.END
         # Never overwrite owner-supplied images or backgrounds with an automatically generated hero.
         image_warnings = []
-        if build_data.get("hero_image_upload") and not build_data.get("images"):
+        if build_data.get("hero_image_upload"):
             try:
                 image_bytes = base64.b64decode(build_data["hero_image_upload"].split(",", 1)[1], validate=True)
                 await asyncio.to_thread(supabase_storage_request, "POST", f"sites/{site_id}.jpg", data=image_bytes, headers={"Content-Type": "image/jpeg", "x-upsert": "true"})
@@ -3351,7 +3351,8 @@ async def publish_built_site(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 public_response.raise_for_status()
                 if not public_response.headers.get("Content-Type", "").lower().startswith("image/jpeg") or public_response.content != image_bytes:
                     raise RuntimeError("Uploaded hero image public URL verification failed.")
-                build_data["images"] = [public_image_url]
+                existing_site_images = build_data.get("images") if isinstance(build_data.get("images"), list) else []
+                build_data["images"] = [public_image_url] + [url for url in existing_site_images if url != public_image_url]
             except Exception:
                 await asyncio.to_thread(cleanup_site_image, site_id)
                 raise
