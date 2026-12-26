@@ -17,7 +17,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, Response
 
-from telegram import Update, BotCommand, BotCommandScopeChat, MenuButtonWebApp, WebAppInfo, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from telegram import Update, BotCommand, BotCommandScopeChat, MenuButtonCommands, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.ext import (
     ApplicationBuilder,
     ApplicationHandlerStop,
@@ -529,20 +529,14 @@ async def lifespan(app: FastAPI):
             TELEGRAM_BOT_USERNAME = (bot_identity.username or "").strip()
         except Exception as exc:
             print(f"[!] Could not resolve Telegram bot username for Mini App shortcuts: {type(exc).__name__}")
-        miniapp_url = f"{get_public_site_base_url()}/miniapp" if get_public_site_base_url() else ""
-        if miniapp_url:
-            try:
-                await tg_app_global.bot.set_chat_menu_button(
-                    menu_button=MenuButtonWebApp(
-                        text="Open Mini App",
-                        web_app=WebAppInfo(url=miniapp_url),
-                    )
-                )
-                print("[+] Telegram Mini App menu button configured.")
-            except Exception as exc:
-                print(f"[!] Could not configure Telegram Mini App menu button: {type(exc).__name__}: {exc}")
-        else:
-            print("[!] Mini App menu button not configured: RENDER_EXTERNAL_URL is not a valid public HTTPS URL.")
+        # Keep Telegram's menu button on the bot command list instead of replacing it
+        # with the Mini App launcher. The Mini App remains available from its own
+        # welcome/dashboard entry points and the /miniapp route.
+        try:
+            await tg_app_global.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+            print("[+] Telegram command menu button configured.")
+        except Exception as exc:
+            print(f"[!] Could not configure Telegram command menu button: {type(exc).__name__}: {exc}")
         owner_menu = [*tg_menu, BotCommand("access", "Manage pending access requests")]
         for owner_id in TELEGRAM_OWNER_IDS:
             try:
