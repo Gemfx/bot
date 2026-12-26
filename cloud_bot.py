@@ -17,7 +17,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, Response
 
-from telegram import Update, BotCommand, BotCommandScopeChat, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from telegram import Update, BotCommand, BotCommandScopeChat, MenuButtonWebApp, WebAppInfo, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.ext import (
     ApplicationBuilder,
     ApplicationHandlerStop,
@@ -68,6 +68,7 @@ TELEGRAM_TOKEN = resolve_telegram_bot_token()
 TELEGRAM_UPDATE_MODE = os.getenv("TELEGRAM_UPDATE_MODE", "polling").strip().lower()
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
 TELEGRAM_WEBHOOK_PATH = "/telegram/webhook"
+TELEGRAM_BOT_USERNAME = ""
 ALLOWED_USERS = [x.strip() for x in os.getenv("ALLOWED_USERS", "").split(",") if x.strip()]
 
 TELEGRAM_OWNER_IDS = set(ALLOWED_USERS)
@@ -459,14 +460,14 @@ THEME_PALETTES = {
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global tg_app_global, telethon_client_one, telegram_service_ready
+    global tg_app_global, telethon_client_one, telegram_service_ready, TELEGRAM_BOT_USERNAME
     telegram_service_ready = False
 
     if TELEGRAM_TOKEN:
         tg_app_global = ApplicationBuilder().token(TELEGRAM_TOKEN).request(HTTPXRequest(connect_timeout=30.0, read_timeout=30.0)).build()
 
         build_conv = ConversationHandler(
-            entry_points=[CommandHandler(["build", "BUILD"], build_start)],
+            entry_points=[CommandHandler(["build", "BUILD"], build_start), CallbackQueryHandler(miniapp_build_start, pattern=r"^miniapp:build$")],
             states={
                 STEP_TYPE:  [CallbackQueryHandler(build_step_type, pattern=r"^builder:type:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_type)],
                 STEP_TITLE: [CallbackQueryHandler(build_step_title, pattern=r"^builder:title:"), MessageHandler(filters.TEXT & ~filters.COMMAND, build_step_title)],
@@ -511,6 +512,7 @@ async def lifespan(app: FastAPI):
         await tg_app_global.start()
 
         tg_menu = [
+            BotCommand("start", "Open Shadowsmeinbot"),
             BotCommand("build", "Interactive Mini-App Builder"),
             BotCommand("myapps", "View your saved Mini-Apps"),
             BotCommand("edit", "Update an existing Mini-App"),
@@ -522,6 +524,25 @@ async def lifespan(app: FastAPI):
         # Regular users receive the standard feature menu. Owner-only commands
         # are added only to each configured owner's private command scope.
         await tg_app_global.bot.set_my_commands(tg_menu)
+        try:
+            bot_identity = await tg_app_global.bot.get_me()
+            TELEGRAM_BOT_USERNAME = (bot_identity.username or "").strip()
+        except Exception as exc:
+            print(f"[!] Could not resolve Telegram bot username for Mini App shortcuts: {type(exc).__name__}")
+        miniapp_url = f"{get_public_site_base_url()}/miniapp" if get_public_site_base_url() else ""
+        if miniapp_url:
+            try:
+                await tg_app_global.bot.set_chat_menu_button(
+                    menu_button=MenuButtonWebApp(
+                        text="Open Mini App",
+                        web_app=WebAppInfo(url=miniapp_url),
+                    )
+                )
+                print("[+] Telegram Mini App menu button configured.")
+            except Exception as exc:
+                print(f"[!] Could not configure Telegram Mini App menu button: {type(exc).__name__}: {exc}")
+        else:
+            print("[!] Mini App menu button not configured: RENDER_EXTERNAL_URL is not a valid public HTTPS URL.")
         owner_menu = [*tg_menu, BotCommand("access", "Manage pending access requests")]
         for owner_id in TELEGRAM_OWNER_IDS:
             try:
@@ -638,6 +659,42 @@ async def lifespan(app: FastAPI):
         await tg_app_global.shutdown()
 
 api_app = FastAPI(title="Cloud Bot & Interactive Web Studio API", lifespan=lifespan)
+
+
+@api_app.get("/miniapp", response_class=HTMLResponse)
+async def serve_telegram_miniapp():
+    """Serve the Shadowsmeinbot launch hub opened from Telegram's Mini App button."""
+    if not get_public_site_base_url():
+        raise HTTPException(status_code=503, detail="Mini App public URL is not configured.")
+    bot_username = re.sub(r"[^A-Za-z0-9_]", "", TELEGRAM_BOT_USERNAME)
+    if not bot_username:
+        raise HTTPException(status_code=503, detail="Telegram bot identity is not ready.")
+    safe_username = html_lib.escape(bot_username, quote=True)
+    page = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#101713"><title>Shadowsmeinbot</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#101713;--line:#2b3b31;--text:#f4f7f4;--muted:#a8b5ac;--accent:#39d69a}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% 0%,#1d4434 0,transparent 42%),var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;padding:calc(24px + env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom))}
+main{max-width:680px;margin:0 auto}.eyebrow{color:var(--accent);font-size:11px;font-weight:800;letter-spacing:2px;text-transform:uppercase}h1{font-size:clamp(30px,7vw,46px);line-height:1.05;letter-spacing:-1.5px;margin:10px 0}.intro{color:var(--muted);margin:0 0 26px}.section{font-size:12px;color:var(--muted);font-weight:800;letter-spacing:1.5px;text-transform:uppercase;margin:24px 0 12px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.tile{min-height:126px;text-align:left;padding:17px;border:1px solid var(--line);border-radius:18px;background:linear-gradient(145deg,#1b2921,#151e19);color:var(--text);text-decoration:none;display:flex;flex-direction:column;justify-content:space-between;gap:10px}.tile:active{transform:scale(.985)}.emoji{font-size:24px}.tile strong{display:block;font-size:15px}.tile small{display:block;color:var(--muted);font-size:12px;margin-top:3px}.wide{grid-column:1/-1;min-height:92px;background:#1b3428;border-color:#32634a}footer{color:var(--muted);font-size:11px;text-align:center;margin-top:28px}
+@media(max-width:360px){.grid{grid-template-columns:1fr}.wide{grid-column:auto}}
+</style></head><body><main>
+<div class="eyebrow">Your AI workspace</div><h1>Shadowsmeinbot</h1><p class="intro">Create, manage and explore from one place. Choose what you want to do next.</p>
+<div class="section">Get started</div><div class="grid">
+<a class="tile wide" href="#" data-action="build"><span class="emoji">🌐</span><span><strong>Build a Website</strong><small>Create a new website or Mini-App with the guided builder.</small></span></a>
+<a class="tile" href="#" data-action="myapps"><span class="emoji">📚</span><span><strong>My Mini-Apps</strong><small>View your saved projects.</small></span></a>
+<a class="tile" href="#" data-action="edit"><span class="emoji">✏️</span><span><strong>Edit a Project</strong><small>Update an existing Mini-App.</small></span></a>
+<a class="tile" href="#" data-action="crypto"><span class="emoji">💹</span><span><strong>Crypto Prices</strong><small>Look up supported coins.</small></span></a>
+<a class="tile" href="#" data-action="social"><span class="emoji">📱</span><span><strong>Social Media Tools</strong><small>Open your social workspace.</small></span></a>
+<a class="tile" href="#" data-action="help"><span class="emoji">❔</span><span><strong>Help & Commands</strong><small>See how to use the bot.</small></span></a>
+</div><footer>Secure access is managed by Shadowsmeinbot.</footer></main>
+<script>
+const tg=window.Telegram?.WebApp;if(tg){tg.ready();tg.expand();}
+const bot="__BOT_USERNAME__";document.querySelectorAll("[data-action]").forEach(el=>el.addEventListener("click",e=>{e.preventDefault();const action=el.dataset.action;const url="https://t.me/"+bot+"?start="+encodeURIComponent(action);if(tg?.openTelegramLink)tg.openTelegramLink(url);else window.location.href=url;}));
+</script></body></html>"""
+    return HTMLResponse(page.replace("__BOT_USERNAME__", safe_username))
+
 
 @api_app.post(TELEGRAM_WEBHOOK_PATH)
 async def telegram_webhook(request: Request):
@@ -2164,7 +2221,9 @@ async def tg_edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await is_telegram_user_allowed(user_id):
         await update.effective_message.reply_text("This command is available to the bot owner only.")
         return
-    args = context.args or []
+    args = list(context.args or [])
+    if args == ["edit"]:
+        args = []
     projects = [p for p in load_saved_projects() if str(p.get('user_id')) == str(user_id)]
     if not args:
         if not projects:
@@ -3866,8 +3925,41 @@ async def build_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
     return ConversationHandler.END
 
+async def miniapp_build_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Start the existing builder conversation from a Mini App launch action."""
+    if update.callback_query:
+        await update.callback_query.answer()
+    return await build_start(update, context)
+
+
 async def tg_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.effective_message.reply_text(
+    message = update.effective_message
+    launch_action = context.args[0].lower() if context.args else ""
+    if launch_action == "build":
+        await message.reply_text(
+            "Ready to create something? Tap below to launch the website builder.",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("🚀 Start building", callback_data="miniapp:build")
+            ]]),
+        )
+        return
+    if launch_action == "myapps":
+        return await tg_myapps(update, context)
+    if launch_action == "edit":
+        return await tg_edit(update, context)
+    if launch_action == "crypto":
+        return await tg_crypto(update, context)
+    if launch_action == "social":
+        return await tg_social_media(update, context)
+    if launch_action == "help":
+        return await tg_help(update, context)
+
+    miniapp_url = f"{get_public_site_base_url()}/miniapp" if get_public_site_base_url() else ""
+    keyboard = []
+    if miniapp_url:
+        keyboard.append([InlineKeyboardButton("🚀 Open Mini App", web_app=WebAppInfo(url=miniapp_url))])
+    keyboard.append([InlineKeyboardButton("🌐 Build a Website", callback_data="miniapp:build")])
+    await message.reply_text(
         "👋 Welcome to Shadowsmeinbot!\\n\\n"
         "Your all-in-one AI assistant is ready to help you create, explore and build.\\n\\n"
         "🤖 AI chat and assistance\\n"
@@ -3876,7 +3968,8 @@ async def tg_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "💹 Cryptocurrency price lookups\\n"
         "📱 Social media tools\\n\\n"
         "Type /help to see the available commands.\\n"
-        "🚀 Welcome aboard!"
+        "🚀 Welcome aboard!",
+        reply_markup=InlineKeyboardMarkup(keyboard),
     )
 
 
@@ -3899,6 +3992,8 @@ async def tg_social_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not user:
         return await update.effective_message.reply_text("Unable to identify your Telegram account.")
     args = list(context.args or [])
+    if args == ["social"]:
+        args = []
     if args and args[0].lower() == "idea":
         raw = " ".join(args[1:])
         parts = raw.split("|", 1)
@@ -3996,7 +4091,10 @@ async def crypto_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYP
 async def tg_crypto(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not allow_command_request("telegram", update.effective_user.id if update.effective_user else None, "crypto"):
         return await update.effective_message.reply_text("Please slow down and try again in a minute.")
-    query = " ".join(context.args or []).strip()
+    launch_args = list(context.args or [])
+    if launch_args == ["crypto"]:
+        launch_args = []
+    query = " ".join(launch_args).strip()
     if not query:
         return await update.effective_message.reply_text(
             "💹 Choose a coin below, or search the full catalogue.",
