@@ -2537,8 +2537,8 @@ async def build_step_prompt_review(update: Update, context: ContextTypes.DEFAULT
             return STEP_PROMPT
         context.user_data["awaiting_asset_kind"] = "logo"
         await update.message.reply_text(
-            "🖼️ Before building, upload your logo, choose Generate AI logo, or Skip logo. You can add a full-site background image next.",
-            reply_markup=ReplyKeyboardMarkup([["✨ Generate AI logo", "Skip logo"]], resize_keyboard=True, one_time_keyboard=True),
+            "🖼️ Before building, upload your logo, generate one with AI, or skip it.",
+            reply_markup=ReplyKeyboardMarkup([["📤 Upload logo"], ["✨ Generate AI logo", "Skip logo"]], resize_keyboard=True, one_time_keyboard=True),
         )
         return STEP_ASSETS
     if choice == "📋 Paste a revised prompt":
