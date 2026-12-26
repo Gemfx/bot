@@ -158,9 +158,10 @@ class WebsiteImageGenerationTests(unittest.TestCase):
             output_image=types.SimpleNamespace(data=encoded, mime_type="image/png"),
             steps=[],
         )
-        fake_modules, _ = self._install_fake_genai(response)
+        fake_modules, calls = self._install_fake_genai(response)
         with fake_modules, patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}):
             result = generate_hero_image_data_uri("Demo", "Description", "agency", "modern")
+        self.assertEqual(calls[0]["response_format"]["mime_type"], "image/jpeg")
         self.assertTrue(result.startswith("data:image/jpeg;base64,"))
 
 
