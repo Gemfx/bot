@@ -3737,7 +3737,8 @@ async def _generate_logo_preview(update: Update, context: ContextTypes.DEFAULT_T
         photo = io.BytesIO(result["png_bytes"])
         photo.name = filename + "-logo-concept-" + str(index + 1) + ".png"
         keyboard = InlineKeyboardMarkup([
-            [InlineKeyboardButton("✅ Use this logo", callback_data="logo:select:" + str(index))],
+            [InlineKeyboardButton("📨 Send", callback_data="logo:select:" + str(index)),
+             InlineKeyboardButton("⏭️ Skip logo", callback_data="logo:skip")],
             [InlineKeyboardButton("🔄 Generate another concept", callback_data="logo:variation"),
              InlineKeyboardButton("✏️ Revise this design", callback_data="logo:revise")],
         ])
