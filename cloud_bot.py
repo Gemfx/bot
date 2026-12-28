@@ -497,6 +497,7 @@ async def lifespan(app: FastAPI):
         tg_app_global.add_handler(CallbackQueryHandler(crypto_menu_callback, pattern=r"^crypto:"))
         tg_app_global.add_handler(MessageHandler(filters.StatusUpdate.WEB_APP_DATA, handle_webapp_order))
         tg_app_global.add_handler(CommandHandler(["start", "START"], tg_start))
+        tg_app_global.add_handler(CommandHandler(["miniapp", "MINIAPP"], tg_miniapp))
         tg_app_global.add_handler(CommandHandler(["help", "HELP"], tg_help))
         tg_app_global.add_handler(CommandHandler(["sm", "SM"], tg_social_media))
         tg_app_global.add_handler(CommandHandler(["crypto", "CRYPTO"], tg_crypto))
@@ -513,6 +514,7 @@ async def lifespan(app: FastAPI):
 
         tg_menu = [
             BotCommand("start", "Open Shadowsmeinbot"),
+            BotCommand("miniapp", "Open Mini App dashboard"),
             BotCommand("build", "Interactive Mini-App Builder"),
             BotCommand("myapps", "View your saved Mini-Apps"),
             BotCommand("edit", "Update an existing Mini-App"),
