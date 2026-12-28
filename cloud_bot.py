@@ -4019,6 +4019,22 @@ async def miniapp_build_start(update: Update, context: ContextTypes.DEFAULT_TYPE
     return await build_start(update, context)
 
 
+async def tg_miniapp(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Open the Mini App dashboard from the Telegram command menu."""
+    message = update.effective_message
+    base_url = get_public_site_base_url()
+    if not base_url:
+        await message.reply_text("The Mini App is temporarily unavailable because its public URL is not configured.")
+        return
+    miniapp_url = f"{base_url.rstrip('/')}/miniapp"
+    await message.reply_text(
+        "🚀 Open your Shadowsmeinbot Mini App dashboard:",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("🚀 Open Mini App", web_app=WebAppInfo(url=miniapp_url))
+        ]]),
+    )
+
+
 async def tg_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
     launch_action = context.args[0].lower() if context.args else ""
@@ -4064,6 +4080,7 @@ async def tg_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "🤖 **Cloud Bot & Interactive Web Studio**\n\n"
         "🔒 **Owner-only commands**\n"
+        "🧭 `/miniapp` — Open the Mini App dashboard\n"
         "🛠 /build — Launch the Mini-App Builder (guided or paste a prompt)\n"
         "📚 `/myapps` — View your saved Mini-Apps\n"
         "✏️ `/edit` — Edit a saved Mini-App\n"
